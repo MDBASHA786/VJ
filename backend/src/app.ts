@@ -8,9 +8,13 @@ import { modeContextMiddleware } from './middleware/modeContext.js';
 export function createApp() {
   const app = express();
 
+  const allowedOrigin = env.corsOrigin.includes(',')
+    ? env.corsOrigin.split(',').map((s) => s.trim())
+    : env.corsOrigin;
+
   app.use(
     cors({
-      origin: env.corsOrigin,
+      origin: allowedOrigin,
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Resq-Mode', 'X-Resq-Workspace'],
     })
   );
