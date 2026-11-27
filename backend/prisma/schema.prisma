@@ -1,0 +1,534 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// 1. Assets (Aircraft, Trainsets, Runways, Gates, Tracks, Signals, Power)
+model Asset {
+  id              String   @id @default(cuid())
+  code            String   @unique
+  name            String
+  type            String   // AIRCRAFT | TRAINSET | RUNWAY | GATE | TRACK | SIGNAL | POWER
+  subtype         String
+  location        String
+  healthScore     Int      @default(100)
+  status          String   @default("OPERATIONAL") // OPERATIONAL | DEGRADED | FAULTED | MAINTENANCE
+  lastTelemetryAt DateTime @default(now())
+  isSimulated     Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  aircraftFlights Flight[]     @relation("FlightAircraft")
+  gateFlights     Flight[]     @relation("FlightGate")
+  trainsetTrains  Train[]      @relation("TrainTrainset")
+  trackTrains     Train[]      @relation("TrainTrack")
+  disruptions     Disruption[] @relation("DisruptionRootAsset")
+  workOrders      WorkOrder[]
+
+  @@index([type, status])
+  @@index([location])
+}
+
+// 2. Flights
+model Flight {
+  id              String   @id @default(cuid())
+  flightNumber    String   @unique
+  airline         String
+  origin          String
+  destination     String
+  scheduledDep    DateTime
+  scheduledArr    DateTime
+  estimatedDep    DateTime
+  estimatedArr    DateTime
+  delayMinutes    Int      @default(0)
+  status          String   @default("SCHEDULED") // SCHEDULED | DELAYED | CANCELLED | BOARDING | DEPARTED | ARRIVED
+  aircraftAssetId String?
+  gateAssetId     String?
+  isSimulated     Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  aircraftAsset Asset?             @relation("FlightAircraft", fields: [aircraftAssetId], references: [id])
+  gateAsset     Asset?             @relation("FlightGate", fields: [gateAssetId], references: [id])
+  bookings      Booking[]
+  crewMembers   CrewMember[]
+  impacts       DisruptionImpact[]
+
+  @@index([origin, destination])
+  @@index([status])
+}
+
+// 3. Trains
+model Train {
+  id              String   @id @default(cuid())
+  trainNumber     String   @unique
+  operator        String
+  line            String
+  originStation   String
+  destStation     String
+  scheduledDep    DateTime
+  scheduledArr    DateTime
+  estimatedDep    DateTime
+  estimatedArr    DateTime
+  delayMinutes    Int      @default(0)
+  status          String   @default("SCHEDULED") // SCHEDULED | DELAYED | CANCELLED | RUNNING | ARRIVED
+  trainsetAssetId String?
+  trackAssetId    String?
+  isSimulated     Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  trainsetAsset Asset?             @relation("TrainTrainset", fields: [trainsetAssetId], references: [id])
+  trackAsset    Asset?             @relation("TrainTrack", fields: [trackAssetId], references: [id])
+  bookings      Booking[]
+  crewMembers   CrewMember[]
+  impacts       DisruptionImpact[]
+
+  @@index([line, status])
+}
+
+// 4. Passengers
+model Passenger {
+  id               String   @id @default(cuid())
+  fullName         String
+  email            String   @unique
+  phone            String
+  tier             String   @default("STANDARD") // STANDARD | SILVER | GOLD | VIP
+  specialNeeds     String?  // PRM | Infant | Medical | null
+  preferredChannel String   @default("EMAIL") // EMAIL | SMS | PUSH
+  isSimulated      Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  bookings      Booking[]
+  notifications Notification[]
+
+  @@index([tier])
+}
+
+// 5. Bookings (Supports flight/train & multi-leg/intermodal connections)
+model Booking {
+  id                  String    @id @default(cuid())
+  pnr                 String    @unique
+  passengerId         String
+  flightId            String?
+  trainId             String?
+  seatClass           String    @default("ECONOMY") // ECONOMY | BUSINESS | FIRST | CHAIR_CAR | EXECUTIVE
+  seatNumber          String
+  connectionBookingId String?
+  status              String    @default("CONFIRMED") // CONFIRMED | AT_RISK | DISRUPTED | REBOOKED | CANCELLED
+  originalJourneyJson String?
+  rebookedAt          DateTime?
+  isSimulated         Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  passenger         Passenger      @relation(fields: [passengerId], references: [id], onDelete: Cascade)
+  flight            Flight?        @relation(fields: [flightId], references: [id])
+  train             Train?         @relation(fields: [trainId], references: [id])
+  connectionBooking Booking?       @relation("BookingConnection", fields: [connectionBookingId], references: [id])
+  nextConnections   Booking[]      @relation("BookingConnection")
+  notifications     Notification[]
+
+  @@index([passengerId])
+  @@index([flightId])
+  @@index([trainId])
+  @@index([status])
+}
+
+// 6. Crew Members
+model CrewMember {
+  id              String   @id @default(cuid())
+  employeeCode    String   @unique
+  name            String
+  role            String   // PILOT | CABIN | DRIVER | CONDUCTOR
+  baseLocation    String
+  dutyHoursUsed   Float    @default(0)
+  maxDutyHours    Float    @default(12)
+  status          String   @default("ON_DUTY") // ON_DUTY | STANDBY | RESTING | LIMIT_RISK
+  assignedFlightId String?
+  assignedTrainId  String?
+  isSimulated     Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  assignedFlight Flight? @relation(fields: [assignedFlightId], references: [id])
+  assignedTrain  Train?  @relation(fields: [assignedTrainId], references: [id])
+
+  @@index([role, status])
+  @@index([assignedFlightId])
+  @@index([assignedTrainId])
+}
+
+// 7. Disruptions
+model Disruption {
+  id                  String    @id @default(cuid())
+  code                String    @unique
+  title               String
+  description         String
+  category            String    // WEATHER | INFRASTRUCTURE | CREW | ATC | SECURITY
+  scenarioType        String?   // SEVERE_WEATHER | RUNWAY_CLOSURE | RAILWAY_SIGNAL_FAILURE | TRACK_POWER_FAILURE | AIRCRAFT_BREAKDOWN | TRAIN_BREAKDOWN | INFRASTRUCTURE_FAILURE
+  severity            String    // LOW | MEDIUM | HIGH | CRITICAL
+  priority            Int       @default(2) // 1 (highest) - 4 (lowest)
+  status              String    @default("DETECTED") // DETECTED | TRIAGING | PLANNING | PENDING_APPROVAL | EXECUTING | RESOLVED | ESCALATED
+  location            String
+  expectedDurationMin Int       @default(120)
+  rootAssetId         String?
+  detectedAt          DateTime  @default(now())
+  lastAnalyzedAt      DateTime?
+  impactSummaryJson   String?
+  resolvedAt          DateTime?
+  isSimulated         Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  rootAsset          Asset?              @relation("DisruptionRootAsset", fields: [rootAssetId], references: [id])
+  impacts            DisruptionImpact[]
+  workOrders         WorkOrder[]
+  recoveryPlans      RecoveryPlan[]
+  notifications      Notification[]
+  agentRuns          AgentRun[]
+  auditLogs          AuditLog[]
+  operationalChanges OperationalChange[]
+
+  @@index([status, severity])
+  @@index([category])
+}
+
+// 8. Disruption Impacts (Maps M:N links between Disruptions and Flights/Trains)
+model DisruptionImpact {
+  id                  String   @id @default(cuid())
+  disruptionId        String
+  flightId            String?
+  trainId             String?
+  impactType          String   // PRIMARY | CASCADING
+  serviceAction       String   @default("DELAYED") // DELAYED | CANCELLED | REROUTED | HELD
+  estimatedDelayMin   Int      @default(0)
+  passengersAffected  Int      @default(0)
+  connectionsAtRisk   Int      @default(0)
+  crewAtRisk          Int      @default(0)
+  isSimulated         Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  disruption Disruption @relation(fields: [disruptionId], references: [id], onDelete: Cascade)
+  flight     Flight?    @relation(fields: [flightId], references: [id])
+  train      Train?     @relation(fields: [trainId], references: [id])
+
+  @@unique([disruptionId, flightId])
+  @@unique([disruptionId, trainId])
+  @@index([disruptionId])
+}
+
+// 9. Work Orders
+model WorkOrder {
+  id                    String    @id @default(cuid())
+  code                  String    @unique
+  disruptionId          String?
+  assetId               String
+  title                 String
+  description           String
+  priority              String    @default("HIGH") // LOW | MEDIUM | HIGH | URGENT
+  status                String    @default("OPEN") // DRAFT | OPEN | IN_PROGRESS | COMPLETED | CANCELLED
+  assignedTeam          String
+  estimatedResolutionAt DateTime?
+  completedAt           DateTime?
+  approvedByController  Boolean   @default(false)
+  isSimulated           Boolean   @default(true)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  disruption Disruption? @relation(fields: [disruptionId], references: [id])
+  asset      Asset       @relation(fields: [assetId], references: [id])
+
+  @@index([status, priority])
+  @@index([assetId])
+}
+
+// 10. Recovery Plans
+model RecoveryPlan {
+  id                    String    @id @default(cuid())
+  code                  String    @unique
+  disruptionId          String
+  version               Int       @default(1)
+  status                String    @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | EXECUTING | EXECUTED | FAILED | REJECTED | EXPIRED | SUPERSEDED
+  generatedByAgentRunId String?
+  selectedOptionId      String?
+  recommendationSummary String?
+  aiExplanation         String?
+  replanNeeded          Boolean   @default(false)
+  replanReason          String?
+  lastEvaluatedAt       DateTime?
+  snapshotJson          String?
+  approvedAt            DateTime?
+  approvedBy            String?
+  rejectedAt            DateTime?
+  rejectedBy            String?
+  rejectionReason       String?
+  executionStartedAt    DateTime?
+  executedAt            DateTime?
+  executionResultJson   String?
+  executionError        String?
+  isSimulated           Boolean   @default(true)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  disruption          Disruption           @relation(fields: [disruptionId], references: [id], onDelete: Cascade)
+  generatedByAgentRun AgentRun?            @relation(fields: [generatedByAgentRunId], references: [id])
+  options             RecoveryOption[]
+  decisions           ControllerDecision[]
+  operationalChanges  OperationalChange[]
+
+  @@index([disruptionId, status])
+}
+
+// 11. Recovery Options
+model RecoveryOption {
+  id                       String   @id @default(cuid())
+  recoveryPlanId           String
+  code                     String
+  label                    String
+  strategyType             String   // ASSET_SWAP | REROUTE | HOLD_FOR_CONNECTIONS | REBOOK_AND_BRIDGE
+  summary                  String
+  estimatedCost            Float    @default(0)
+  expectedDelayMinutes     Int      @default(0)
+  estimatedRecoveryTimeMin Int      @default(0)
+  passengersAffectedCount  Int      @default(0)
+  passengersRecoveredCount Int      @default(0)
+  passengersRemainingCount Int      @default(0)
+  servicesRecoveredCount   Int      @default(0)
+  connectionSuccessRate    Float    @default(0)
+  crewImpactSummary        String
+  assetAvailabilitySummary String
+  assetRequirementsJson    String   @default("[]")
+  validationStatus         String   @default("VALID") // VALID | WARNING | BLOCKED
+  constraintsJson          String   @default("[]")
+  validationDetailsJson    String   @default("{}")
+  simulationDetailsJson    String   @default("{}")
+  confidenceScore          Float    @default(0)
+  advantagesJson           String   @default("[]")
+  disadvantagesJson        String   @default("[]")
+  actionsJson              String   @default("[]")
+  recommendationReason     String?
+  aiExplanation            String?
+  isRecommended            Boolean  @default(false)
+  isRejected               Boolean  @default(false)
+  rejectionReason          String?
+  isModified               Boolean  @default(false)
+  originalMetricsJson      String?
+  modifiedParamsJson       String?
+  isSimulated              Boolean  @default(true)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  recoveryPlan RecoveryPlan         @relation(fields: [recoveryPlanId], references: [id], onDelete: Cascade)
+  decisions    ControllerDecision[]
+
+  @@index([recoveryPlanId])
+}
+
+// 12. Controller Decisions
+model ControllerDecision {
+  id                String   @id @default(cuid())
+  recoveryPlanId    String
+  recoveryOptionId  String?
+  controllerId      String
+  controllerName    String
+  decision          String   // APPROVED | MODIFIED | REJECTED | REPLAN_REQUESTED
+  rationale         String
+  previousStatus    String?
+  newStatus         String?
+  modificationsJson String?
+  overrideFlagsJson String   @default("[]")
+  decidedAt         DateTime @default(now())
+  isSimulated       Boolean  @default(true)
+
+  recoveryPlan   RecoveryPlan    @relation(fields: [recoveryPlanId], references: [id], onDelete: Cascade)
+  recoveryOption RecoveryOption? @relation(fields: [recoveryOptionId], references: [id])
+
+  @@index([recoveryPlanId])
+}
+
+// 13. Notifications
+model Notification {
+  id                   String    @id @default(cuid())
+  disruptionId         String?
+  recoveryPlanId       String?
+  passengerId          String
+  bookingId            String?
+  channel              String    // IN_APP | EMAIL | SMS | PUSH | DISPLAY
+  templateType         String    // DISRUPTION_ALERT | DELAY_NOTIFICATION | CANCELLATION_NOTICE | REBOOKING_CONFIRMATION | CONNECTION_WARNING | SERVICE_RECOVERY_UPDATE | VOUCHER_INFORMATION
+  subject              String?
+  messageBody          String
+  status               String    @default("PENDING") // DRAFT | PENDING | SENT | DELIVERED | FAILED | RETRY_PENDING
+  idempotencyKey       String?   @unique
+  priorityScore        Int       @default(0)
+  providerName         String?
+  providerResponseJson String?
+  failureReason        String?
+  retryCount           Int       @default(0)
+  sentAt               DateTime?
+  deliveredAt          DateTime?
+  acknowledgedAt       DateTime?
+  acknowledgementNote  String?
+  isSimulated          Boolean   @default(true)
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  disruption Disruption? @relation(fields: [disruptionId], references: [id])
+  passenger  Passenger   @relation(fields: [passengerId], references: [id], onDelete: Cascade)
+  booking    Booking?    @relation(fields: [bookingId], references: [id])
+
+  @@index([passengerId, status])
+  @@index([disruptionId])
+  @@index([recoveryPlanId])
+}
+
+// 14. Agent Runs
+model AgentRun {
+  id            String    @id @default(cuid())
+  workflowRunId String?
+  disruptionId  String?
+  agentName     String    // DisruptionDetection | ImpactAnalysis | InfrastructureTriage | RecoveryPlanning | PassengerExperience | DynamicReplanning
+  status        String    @default("COMPLETED") // IDLE | ACTIVE | COMPLETED | FAILED
+  inputJson     String    @default("{}")
+  outputJson    String    @default("{}")
+  nextAgent     String?
+  confidence    Float?
+  durationMs    Int?
+  executionMode String    @default("DETERMINISTIC") // DETERMINISTIC | AI_ENHANCED | FALLBACK
+  providerUsed  String?   // gemini | fallback
+  fallbackUsed  Boolean   @default(false)
+  errorMessage  String?
+  startedAt     DateTime  @default(now())
+  completedAt   DateTime?
+  isSimulated   Boolean   @default(true)
+
+  disruption    Disruption?    @relation(fields: [disruptionId], references: [id])
+  recoveryPlans RecoveryPlan[]
+
+  @@index([disruptionId, startedAt])
+  @@index([workflowRunId])
+}
+
+// 15. Audit Logs (Immutable operational audit trail)
+model AuditLog {
+  id           String   @id @default(cuid())
+  disruptionId String?
+  actorType    String   // SYSTEM | AI_AGENT | CONTROLLER
+  actorId      String
+  action       String
+  entityType   String
+  entityId     String
+  detailsJson  String   @default("{}")
+  isSimulated  Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  disruption Disruption? @relation(fields: [disruptionId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([disruptionId])
+  @@index([createdAt])
+}
+
+// 16. Operational Changes (Detected by Step 8 monitoring & change detection)
+model OperationalChange {
+  id             String   @id @default(cuid())
+  disruptionId   String
+  recoveryPlanId String?
+  changeType     String   // DURATION_INCREASED | SEVERITY_CHANGED | ASSET_UNAVAILABLE | ASSET_AVAILABLE | CREW_LIMIT_CHANGED | SERVICE_STATUS_CHANGED | CONNECTION_INFEASIBLE | INFRASTRUCTURE_CHANGED | OPTION_INVALIDATED
+  previousValue  String
+  currentValue   String
+  impactLevel    String   @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  reason         String
+  dedupKey       String   @unique
+  resolved       Boolean  @default(false)
+  isSimulated    Boolean  @default(true)
+  detectedAt     DateTime @default(now())
+
+  disruption   Disruption    @relation(fields: [disruptionId], references: [id], onDelete: Cascade)
+  recoveryPlan RecoveryPlan? @relation(fields: [recoveryPlanId], references: [id], onDelete: SetNull)
+
+  @@index([disruptionId, detectedAt])
+  @@index([recoveryPlanId])
+}
+
+// 17. Live Weather Observations (Step 11 – Open-Meteo real-time & cached observations)
+model WeatherObservation {
+  id                  String   @id @default(cuid())
+  locationCode        String   @unique
+  locationName        String
+  locationType        String   // AIRPORT | RAILWAY
+  latitude            Float
+  longitude           Float
+  provider            String   @default("Open-Meteo")
+  dataStatus          String   @default("LIVE") // LIVE | CACHED | STALE
+  isLive              Boolean  @default(true)
+  temperatureC        Float
+  relativeHumidityPct Float
+  precipitationMm     Float
+  rainMm              Float
+  windSpeedKmh        Float
+  windGustsKmh        Float
+  windDirectionDeg    Float
+  visibilityMeters    Float
+  cloudCoverPct       Float
+  weatherCode         Int
+  weatherCondition    String
+  forecastJson        String   @default("[]")
+  rawJson             String   @default("{}")
+  observedAt          DateTime
+  fetchedAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([locationCode, fetchedAt])
+}
+
+// 18. Weather Advisories (Step 11 – Deterministic weather risk advisories, NOT auto-disruptions)
+model WeatherAdvisory {
+  id                 String   @id @default(cuid())
+  locationCode       String
+  locationName       String
+  locationType       String   // AIRPORT | RAILWAY
+  riskLevel          String   // LOW | MODERATE | HIGH | SEVERE
+  hazardTypesJson    String   @default("[]")
+  weatherCondition   String
+  observedValuesJson String   @default("{}")
+  dataSource         String   @default("Open-Meteo")
+  dataStatus         String   @default("LIVE") // LIVE | CACHED | STALE
+  observedAt         DateTime
+  impactExplanation  String
+  dedupKey           String   @unique
+  status             String   @default("ACTIVE") // ACTIVE | ANALYZED | DISMISSED
+  disruptionId       String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([locationCode, riskLevel])
+  @@index([status, createdAt])
+}
+
+// 19. User Operational Data Import Batches (CSV / XLSX audit & history)
+model DataImportBatch {
+  id                  String    @id @default(cuid())
+  workspaceId         String    @default("default")
+  entityType          String    // FLIGHTS | AIRCRAFT | PASSENGERS | CREW | AIRPORTS | RAILWAY | ASSETS
+  fileName            String
+  fileFormat          String    // CSV | XLSX
+  totalRows           Int       @default(0)
+  acceptedCount       Int       @default(0)
+  rejectedCount       Int       @default(0)
+  duplicateCount      Int       @default(0)
+  columnMappingJson   String    @default("{}")
+  validationErrorsJson String   @default("[]")
+  status              String    @default("IMPORTED") // PREVIEW | IMPORTED
+  importedAt          DateTime  @default(now())
+  createdAt           DateTime  @default(now())
+
+  @@index([workspaceId, entityType])
+  @@index([importedAt])
+}

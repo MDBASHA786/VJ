@@ -1,0 +1,12 @@
+// Barrel export for all shared UI components
+export { default as StatusBadge }    from './StatusBadge';
+export { default as MetricCard }     from './MetricCard';
+export { default as PageHeader }     from './PageHeader';
+export { default as Card }           from './Card';
+export { default as Button }         from './Button';
+export { default as FilterBar }      from './FilterBar';
+export { default as DataTable }      from './DataTable';
+export { default as PlaceholderPanel } from './PlaceholderPanel';
+export { default as SimBanner }      from './SimBanner';
+export { default as DataSourceTag }  from './DataSourceTag';
+export { SkeletonLine, SkeletonCard, SkeletonTable } from './Skeleton';

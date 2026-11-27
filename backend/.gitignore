@@ -1,0 +1,29 @@
+# Backend gitignore
+
+# Environment – never commit secrets
+.env
+.env.local
+.env.production
+.env.*.local
+
+# Build output
+dist/
+
+# Node
+node_modules/
+
+# SQLite (local dev only – do not commit database files)
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+prisma/*.db
+
+# Logs
+*.log
+server.log
+server.err.log
+
+# OS
+.DS_Store
+Thumbs.db
