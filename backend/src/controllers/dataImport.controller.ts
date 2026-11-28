@@ -70,4 +70,15 @@ export const dataImportController = {
     const data = await dataImportService.clearNormalModeData();
     res.json({ data });
   },
+
+  async bulkImport(req: Request, res: Response) {
+    const file = (req as Request & { file?: Express.Multer.File }).file;
+    if (!file) throw new AppError(400, 'No XLSX file uploaded.', 'MISSING_FILE');
+    if (!file.originalname.toLowerCase().endsWith('.xlsx') && !file.originalname.toLowerCase().endsWith('.xls')) {
+      throw new AppError(400, 'Bulk import requires an Excel (.xlsx) file with one sheet per entity type.', 'INVALID_FORMAT');
+    }
+    const { workspaceId } = getRequestModeContext();
+    const data = await dataImportService.bulkImportFromWorkbook({ buffer: file.buffer, workspaceId });
+    res.status(201).json({ data });
+  },
 };

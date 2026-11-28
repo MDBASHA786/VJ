@@ -249,3 +249,4 @@ apiRouter.post('/data-import/confirm', asyncHandler(dataImportController.confirm
 apiRouter.get('/data-import/history', asyncHandler(dataImportController.listHistory));
 apiRouter.get('/data-import/summary', asyncHandler(dataImportController.getSummary));
 apiRouter.post('/data-import/clear-normal', asyncHandler(dataImportController.clearNormalData));
+apiRouter.post('/data-import/bulk', uploadMiddleware.single('file'), asyncHandler(dataImportController.bulkImport));

@@ -1002,6 +1002,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+
+  bulkImportData: async (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(`${API_BASE}/data-import/bulk`, {
+      method: 'POST',
+      headers: { 'X-Resq-Mode': getModeHeader() },
+      body: fd,
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const err = (body as { error?: { code?: string; message?: string } }).error;
+      throw new ApiError(res.status, err?.code ?? 'BULK_UPLOAD_ERROR', err?.message ?? `Bulk upload failed (${res.status})`);
+    }
+    return body as { data: Record<string, { accepted: number; rejected: number; errors: string[] }> };
+  },
 };
 
 export type DemoScenarioKey = 'SCENARIO_A_WEATHER' | 'SCENARIO_B_RUNWAY' | 'SCENARIO_C_DYNAMIC';

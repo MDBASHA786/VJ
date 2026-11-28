@@ -81,6 +81,26 @@ export default function DataUploadCenterPanel({
     }
   };
 
+  const handleBulkUpload = async (file: File) => {
+    setBusy(true);
+    setError(null);
+    setSuccessMsg(null);
+    setPreview(null);
+    try {
+      const res = await api.bulkImportData(file);
+      const summary = Object.entries(res.data)
+        .map(([sheet, r]) => `${sheet}: ${r.accepted} imported${r.rejected ? ` (${r.rejected} rejected)` : ''}${r.errors.length ? ` [${r.errors[0]}]` : ''}`)
+        .join(' | ');
+      setSuccessMsg(`Bulk Excel import complete — ${summary}`);
+      await loadHistory();
+      onImported?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to bulk import Excel workbook');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleClearNormal = async () => {
     setBusy(true);
     setError(null);
@@ -163,6 +183,37 @@ export default function DataUploadCenterPanel({
                   setSelectedFile(f);
                   void handlePreview(f);
                 }
+                e.target.value = '';
+              }}
+            />
+          </label>
+
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '7px 14px',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--color-border)',
+              background: 'var(--color-bg-elevated)',
+              color: 'var(--color-text-primary)',
+              fontSize: 'var(--text-xs)',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+            title="Upload one multi-sheet .xlsx workbook with sheets named FLIGHTS, PASSENGERS, CREW, ASSETS, etc."
+          >
+            <FileSpreadsheet size={14} />
+            Bulk Import All Sheets (.xlsx)
+            <input
+              type="file"
+              accept=".xlsx,.xls"
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleBulkUpload(f);
+                e.target.value = '';
               }}
             />
           </label>

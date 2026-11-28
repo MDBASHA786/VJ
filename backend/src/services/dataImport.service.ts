@@ -693,6 +693,62 @@ export const dataImportService = {
     };
   },
 
+  /**
+   * Import all sheets from a single multi-sheet XLSX file at once.
+   * Sheet name must match an ImportEntityType (case-insensitive).
+   * Returns per-sheet import results.
+   */
+  async bulkImportFromWorkbook(params: { buffer: Buffer; workspaceId?: string }): Promise<Record<string, { accepted: number; rejected: number; errors: string[] }>> {
+    const { buffer, workspaceId } = params;
+    const workbook = XLSX.read(buffer, { type: 'buffer', cellDates: true });
+    const results: Record<string, { accepted: number; rejected: number; errors: string[] }> = {};
+
+    const SHEET_TO_ENTITY: Record<string, ImportEntityType> = {
+      flights: 'FLIGHTS', flight: 'FLIGHTS',
+      passengers: 'PASSENGERS', passenger: 'PASSENGERS', pax: 'PASSENGERS',
+      crew: 'CREW',
+      assets: 'ASSETS', asset: 'ASSETS',
+      aircraft: 'AIRCRAFT',
+      railway: 'RAILWAY', trains: 'RAILWAY', train: 'RAILWAY',
+      airports: 'AIRPORTS', airport: 'AIRPORTS',
+    };
+
+    for (const sheetName of workbook.SheetNames) {
+      const entityType = SHEET_TO_ENTITY[sheetName.toLowerCase().trim()];
+      if (!entityType) {
+        results[sheetName] = { accepted: 0, rejected: 0, errors: [`Sheet "${sheetName}" does not match a known entity type. Use: FLIGHTS, PASSENGERS, CREW, ASSETS, AIRCRAFT, RAILWAY, AIRPORTS.`] };
+        continue;
+      }
+
+      const sheet = workbook.Sheets[sheetName];
+      const jsonRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+      if (jsonRows.length === 0) {
+        results[sheetName] = { accepted: 0, rejected: 0, errors: ['Sheet is empty.'] };
+        continue;
+      }
+
+      const columns = Object.keys(jsonRows[0]);
+      const mapping = autoDetectMapping(entityType, columns);
+
+      // Build a single-sheet XLSX buffer so previewImport can parse it normally
+      const singleWb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(singleWb, sheet, sheetName);
+      const singleBuf = Buffer.from(XLSX.write(singleWb, { type: 'buffer', bookType: 'xlsx' }) as ArrayBuffer);
+
+      const preview = await dataImportService.previewImport({ buffer: singleBuf, fileName: `${sheetName}.xlsx`, entityType, customMapping: mapping });
+
+      try {
+        const confirmed = await dataImportService.confirmImport({ preview, workspaceId });
+        results[sheetName] = { accepted: confirmed.importedNew + confirmed.updatedExisting, rejected: confirmed.rejectedCount, errors: [] };
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        results[sheetName] = { accepted: 0, rejected: jsonRows.length, errors: [msg] };
+      }
+    }
+
+    return results;
+  },
+
   async clearNormalModeData() {
     await prisma.$transaction([
       prisma.booking.deleteMany({ where: { isSimulated: false } }),
