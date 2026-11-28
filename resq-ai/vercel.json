@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://vj-1-bpfz.onrender.com/api/:path*"
+      "destination": "https://vj-3.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
