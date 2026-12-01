@@ -3,10 +3,22 @@ import { auditService } from './audit.service.js';
 import { assetIntelligenceService } from './assetIntelligence.service.js';
 import {
   evaluateCrewDutyImpact,
-  getRelatedLocations,
-  type ScenarioType,
+  getImpactScope,
 } from '../rules/disruptionRules.js';
 import { AppError } from '../middleware/errorHandler.js';
+
+function applyDurationWindow<T extends { scheduledDep: Date; status: string }>(
+  services: T[],
+  expectedDurationMin: number
+): T[] {
+  if (services.length <= 1) return services;
+  const sorted = [...services].sort((a, b) => a.scheduledDep.getTime() - b.scheduledDep.getTime());
+  const firstDisrupted = sorted.find((s) => s.status === 'DELAYED' || s.status === 'CANCELLED');
+  const anchor = (firstDisrupted ?? sorted[0]).scheduledDep.getTime();
+  const cutoff = anchor + Math.max(30, expectedDurationMin) * 60_000;
+  const matched = sorted.filter((s) => s.scheduledDep.getTime() <= cutoff);
+  return matched.length > 0 ? matched : [sorted[0]];
+}
 
 export interface ImpactSummary {
   totalAffectedFlights: number;
@@ -35,59 +47,145 @@ export const impactAnalysisService = {
       throw new AppError(404, 'DISRUPTION_NOT_FOUND', `Disruption ${disruptionId} not found`);
     }
 
-    const scenarioType = (disruption.scenarioType ?? 'INFRASTRUCTURE_FAILURE') as ScenarioType;
-    const relatedLocations = getRelatedLocations(disruption.location);
+    const scope = getImpactScope({
+      location: disruption.location,
+      scenarioType: disruption.scenarioType,
+      category: disruption.category,
+      rootAssetType: disruption.rootAsset?.type,
+    });
+    const scenarioType = scope.resolvedScenarioType;
     const rootAssetId = disruption.rootAssetId;
 
-    // 1. Identify impacted Flights
-    const impactedFlights = await prisma.flight.findMany({
-      where: {
-        isSimulated: disruption.isSimulated,
-        OR: [
-          { origin: { in: relatedLocations } },
-          { destination: { in: relatedLocations } },
-          ...(rootAssetId ? [{ aircraftAssetId: rootAssetId }, { gateAssetId: rootAssetId }] : []),
-        ],
-      },
-      include: {
-        aircraftAsset: true,
-        gateAsset: true,
-        bookings: {
-          include: {
-            passenger: true,
-            connectionBooking: true,
-            nextConnections: true,
-          },
+    const flightInclude = {
+      aircraftAsset: true,
+      gateAsset: true,
+      bookings: {
+        include: {
+          passenger: true,
+          connectionBooking: true,
+          nextConnections: true,
         },
-        crewMembers: true,
       },
-      orderBy: { scheduledDep: 'asc' },
-    });
+      crewMembers: true,
+    } as const;
 
-    // 2. Identify impacted Trains
-    const impactedTrains = await prisma.train.findMany({
-      where: {
-        isSimulated: disruption.isSimulated,
-        OR: [
-          { originStation: { in: relatedLocations } },
-          { destStation: { in: relatedLocations } },
-          ...(rootAssetId ? [{ trainsetAssetId: rootAssetId }, { trackAssetId: rootAssetId }] : []),
-        ],
-      },
-      include: {
-        trainsetAsset: true,
-        trackAsset: true,
-        bookings: {
-          include: {
-            passenger: true,
-            connectionBooking: true,
-            nextConnections: true,
-          },
+    const trainInclude = {
+      trainsetAsset: true,
+      trackAsset: true,
+      bookings: {
+        include: {
+          passenger: true,
+          connectionBooking: true,
+          nextConnections: true,
         },
-        crewMembers: true,
       },
-      orderBy: { scheduledDep: 'asc' },
-    });
+      crewMembers: true,
+    } as const;
+
+    // 1. Identify primary impacted Flights scoped by scenario, asset, modality & duration
+    let rawFlights: Awaited<ReturnType<typeof prisma.flight.findMany<{ include: typeof flightInclude }>>> = [];
+    if (scope.includeFlights) {
+      if (scope.focusRootAssetOnly && rootAssetId) {
+        rawFlights = await prisma.flight.findMany({
+          where: {
+            isSimulated: disruption.isSimulated,
+            OR: [{ aircraftAssetId: rootAssetId }, { gateAssetId: rootAssetId }],
+          },
+          include: flightInclude,
+          orderBy: { scheduledDep: 'asc' },
+        });
+      }
+      if (rawFlights.length === 0 && scope.airLocations.length > 0) {
+        const candidates = await prisma.flight.findMany({
+          where: {
+            isSimulated: disruption.isSimulated,
+            OR: [
+              { origin: { in: scope.airLocations } },
+              { destination: { in: scope.airLocations } },
+              ...(rootAssetId ? [{ aircraftAssetId: rootAssetId }, { gateAssetId: rootAssetId }] : []),
+            ],
+          },
+          include: flightInclude,
+          orderBy: { scheduledDep: 'asc' },
+        });
+        rawFlights = scope.focusRootAssetOnly
+          ? candidates.slice(0, Math.min(2, Math.max(1, Math.floor(disruption.expectedDurationMin / 90))))
+          : applyDurationWindow(candidates, disruption.expectedDurationMin);
+      }
+    }
+
+    // 2. Identify primary impacted Trains scoped by scenario, asset, modality & duration
+    let rawTrains: Awaited<ReturnType<typeof prisma.train.findMany<{ include: typeof trainInclude }>>> = [];
+    if (scope.includeTrains) {
+      if (scope.focusRootAssetOnly && rootAssetId) {
+        rawTrains = await prisma.train.findMany({
+          where: {
+            isSimulated: disruption.isSimulated,
+            OR: [{ trainsetAssetId: rootAssetId }, { trackAssetId: rootAssetId }],
+          },
+          include: trainInclude,
+          orderBy: { scheduledDep: 'asc' },
+        });
+      }
+      if (rawTrains.length === 0 && scope.railLocations.length > 0) {
+        const candidates = await prisma.train.findMany({
+          where: {
+            isSimulated: disruption.isSimulated,
+            OR: [
+              { originStation: { in: scope.railLocations } },
+              { destStation: { in: scope.railLocations } },
+              ...(rootAssetId ? [{ trainsetAssetId: rootAssetId }, { trackAssetId: rootAssetId }] : []),
+            ],
+          },
+          include: trainInclude,
+          orderBy: { scheduledDep: 'asc' },
+        });
+        rawTrains = scope.focusRootAssetOnly
+          ? candidates.slice(0, Math.min(2, Math.max(1, Math.floor(disruption.expectedDurationMin / 90))))
+          : applyDurationWindow(candidates, disruption.expectedDurationMin);
+      }
+    }
+
+    // 2b. Propagate 1-hop cascading connecting flights/trains from impacted bookings
+    const primaryFlightIds = new Set(rawFlights.map((f) => f.id));
+    const primaryTrainIds = new Set(rawTrains.map((t) => t.id));
+    const cascadingFlightIds = new Set<string>();
+    const cascadingTrainIds = new Set<string>();
+
+    for (const svc of [...rawFlights, ...rawTrains]) {
+      for (const b of svc.bookings) {
+        if (b.connectionBooking?.flightId && !primaryFlightIds.has(b.connectionBooking.flightId)) {
+          cascadingFlightIds.add(b.connectionBooking.flightId);
+        }
+        if (b.connectionBooking?.trainId && !primaryTrainIds.has(b.connectionBooking.trainId)) {
+          cascadingTrainIds.add(b.connectionBooking.trainId);
+        }
+        for (const next of b.nextConnections) {
+          if (next.flightId && !primaryFlightIds.has(next.flightId)) cascadingFlightIds.add(next.flightId);
+          if (next.trainId && !primaryTrainIds.has(next.trainId)) cascadingTrainIds.add(next.trainId);
+        }
+      }
+    }
+
+    const extraFlights =
+      cascadingFlightIds.size > 0
+        ? await prisma.flight.findMany({
+            where: { id: { in: Array.from(cascadingFlightIds) }, isSimulated: disruption.isSimulated },
+            include: flightInclude,
+            orderBy: { scheduledDep: 'asc' },
+          })
+        : [];
+    const extraTrains =
+      cascadingTrainIds.size > 0
+        ? await prisma.train.findMany({
+            where: { id: { in: Array.from(cascadingTrainIds) }, isSimulated: disruption.isSimulated },
+            include: trainInclude,
+            orderBy: { scheduledDep: 'asc' },
+          })
+        : [];
+
+    const impactedFlights = [...rawFlights, ...extraFlights];
+    const impactedTrains = [...rawTrains, ...extraTrains];
 
     // 3. Deduplicate Passengers & calculate Connecting Journeys
     const uniquePassengerIds = new Set<string>();
@@ -151,6 +249,7 @@ export const impactAnalysisService = {
       disruptionId: disruption.id,
       scenarioType,
       location: disruption.location,
+      assetLocations: scope.assetLocations,
       rootAssetId,
       expectedDurationMin: disruption.expectedDurationMin,
       relatedServiceCount: impactedFlights.length + impactedTrains.length,
@@ -191,13 +290,14 @@ export const impactAnalysisService = {
 
       for (const f of impactedFlights) {
         const isPrimary =
-          f.origin.toUpperCase() === disruption.location.toUpperCase() ||
-          f.aircraftAssetId === rootAssetId ||
-          f.gateAssetId === rootAssetId;
+          primaryFlightIds.has(f.id) &&
+          (scope.airLocations.includes(f.origin.toUpperCase()) ||
+            f.aircraftAssetId === rootAssetId ||
+            f.gateAssetId === rootAssetId);
         const serviceAction =
           f.status === 'CANCELLED'
             ? 'CANCELLED'
-            : scenarioType === 'RUNWAY_CLOSURE' && f.destination.toUpperCase() === disruption.location.toUpperCase()
+            : scenarioType === 'RUNWAY_CLOSURE' && scope.airLocations.includes(f.destination.toUpperCase())
             ? 'REROUTED'
             : 'DELAYED';
         const delayMin = f.delayMinutes > 0 ? f.delayMinutes : Math.min(disruption.expectedDurationMin, isPrimary ? 90 : 45);
@@ -221,9 +321,10 @@ export const impactAnalysisService = {
 
       for (const t of impactedTrains) {
         const isPrimary =
-          t.trainsetAssetId === rootAssetId ||
-          t.trackAssetId === rootAssetId ||
-          relatedLocations.includes(t.originStation.toUpperCase());
+          primaryTrainIds.has(t.id) &&
+          (t.trainsetAssetId === rootAssetId ||
+            t.trackAssetId === rootAssetId ||
+            scope.railLocations.includes(t.originStation.toUpperCase()));
         const serviceAction = t.status === 'CANCELLED' ? 'CANCELLED' : 'DELAYED';
         const delayMin = t.delayMinutes > 0 ? t.delayMinutes : Math.min(disruption.expectedDurationMin, isPrimary ? 60 : 30);
         const connRisk = t.bookings.filter((b) => b.connectionBookingId || b.nextConnections.length > 0).length;
@@ -397,12 +498,18 @@ export const impactAnalysisService = {
       };
     });
 
-    const relatedLocations = getRelatedLocations(disruption.location);
+    const scope = getImpactScope({
+      location: disruption.location,
+      scenarioType: disruption.scenarioType,
+      category: disruption.category,
+      rootAssetType: disruption.rootAsset?.type,
+    });
     const affectedAssets = await prisma.asset.findMany({
       where: {
+        isSimulated: disruption.isSimulated,
         OR: [
           ...(disruption.rootAssetId ? [{ id: disruption.rootAssetId }] : []),
-          { location: { in: relatedLocations } },
+          { location: { in: scope.assetLocations } },
         ],
       },
       orderBy: [{ status: 'asc' }, { code: 'asc' }],
@@ -426,7 +533,7 @@ export const impactAnalysisService = {
         };
 
     return {
-      isSimulated: true,
+      isSimulated: disruption.isSimulated,
       disruption: {
         id: disruption.id,
         code: disruption.code,

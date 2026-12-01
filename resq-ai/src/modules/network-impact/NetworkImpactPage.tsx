@@ -21,7 +21,10 @@ export default function NetworkImpactPage() {
   const loadDisruptions = useCallback(async () => {
     const res = await api.getDisruptions();
     setDisruptions(res.data);
-    if (!selectedId && res.data.length > 0) {
+    if (res.data.length === 0) {
+      setSelectedId('');
+      setImpact(null);
+    } else if (!selectedId || !res.data.some((d) => d.id === selectedId)) {
       setSelectedId(res.data[0].id);
     }
     return res.data;

@@ -103,7 +103,9 @@ export default function DisruptionManagementPage() {
       if (advRes) {
         setAdvisories(advRes.data);
       }
-      if (!selectedDisruption && rows.length > 0) {
+      if (rows.length === 0) {
+        setSelectedDisruption(null);
+      } else if (!selectedDisruption || !rows.some((r) => r.id === selectedDisruption.id)) {
         setSelectedDisruption(rows[0]);
       }
     } catch (err) {

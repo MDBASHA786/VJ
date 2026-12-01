@@ -170,6 +170,37 @@ describe('Step 11 – Real User Data Upload (CSV/XLSX) & Normal/Demo Isolation',
     expect(overviewRes.body.data.kpis.pendingApprovals).toBe(2);
     expect(radarRes.body.data.predictions.length).toBeGreaterThan(0);
 
+    // Verify USR-BOM-01 (Runway Closure) vs USR-PUNE-02 (Railway Signal Failure) produce distinct impact metrics
+    const bomDis = disList.body.data.find((d: { code: string }) => d.code === 'USR-BOM-01');
+    const puneDis = disList.body.data.find((d: { code: string }) => d.code === 'USR-PUNE-02');
+    expect(bomDis).toBeTruthy();
+    expect(puneDis).toBeTruthy();
+
+    const [bomImpact, puneImpact] = await Promise.all([
+      request(app).get(`/api/v1/disruptions/${bomDis.id}/impact`).set('X-Resq-Mode', 'normal'),
+      request(app).get(`/api/v1/disruptions/${puneDis.id}/impact`).set('X-Resq-Mode', 'normal'),
+    ]);
+
+    expect(bomImpact.body.data.summary.totalAffectedFlights).toBeGreaterThan(0);
+    expect(bomImpact.body.data.summary.totalAffectedTrains).toBe(0);
+    expect(puneImpact.body.data.summary.totalAffectedFlights).toBe(0);
+    expect(puneImpact.body.data.summary.totalAffectedTrains).toBeGreaterThan(0);
+    expect(bomImpact.body.data.summary.totalAffectedPassengers).not.toBe(
+      puneImpact.body.data.summary.totalAffectedPassengers
+    );
+    expect(bomImpact.body.data.summary.totalAffectedCrew).not.toBe(
+      puneImpact.body.data.summary.totalAffectedCrew
+    );
+
+    // Verify Aircraft Breakdown on VT-TNA impacts fewer flights/passengers/crew than full BOM Runway Closure
+    const acSim = await request(app)
+      .post('/api/v1/disruptions/simulate')
+      .set('X-Resq-Mode', 'normal')
+      .send({ scenarioType: 'AIRCRAFT_BREAKDOWN', location: 'BOM', expectedDurationMin: 120, assetCode: 'VT-TNA' });
+    expect(acSim.status).toBe(201);
+    expect(acSim.body.data.summary.totalAffectedFlights).toBeLessThan(bomImpact.body.data.summary.totalAffectedFlights);
+    expect(acSim.body.data.summary.totalAffectedPassengers).toBeLessThan(bomImpact.body.data.summary.totalAffectedPassengers);
+
     await request(app).post('/api/v1/data-import/clear-normal').send({});
   });
 });

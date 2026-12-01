@@ -12,19 +12,22 @@ export const assetIntelligenceService = {
     disruptionId: string;
     scenarioType: ScenarioType;
     location: string;
+    assetLocations?: string[];
     rootAssetId: string | null;
     expectedDurationMin: number;
     relatedServiceCount: number;
     isSimulated?: boolean;
   }) {
-    const { disruptionId, scenarioType, location, rootAssetId, expectedDurationMin, relatedServiceCount, isSimulated } = params;
+    const { disruptionId, scenarioType, location, assetLocations, rootAssetId, expectedDurationMin, relatedServiceCount, isSimulated } = params;
 
     const candidateAssets = await prisma.asset.findMany({
       where: {
         ...(isSimulated !== undefined ? { isSimulated } : {}),
         OR: [
           ...(rootAssetId ? [{ id: rootAssetId }] : []),
-          { location: { contains: location } },
+          ...(assetLocations && assetLocations.length > 0
+            ? [{ location: { in: assetLocations } }]
+            : [{ location: { contains: location } }]),
         ],
       },
       orderBy: { code: 'asc' },

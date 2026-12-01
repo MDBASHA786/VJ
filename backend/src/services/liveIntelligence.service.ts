@@ -11,6 +11,7 @@ import { agentOrchestrator } from '../agents/agentOrchestrator.js';
 import { validateRecoveryOption, type StrategyType } from './recoveryValidation.service.js';
 import { simulateRecoveryOption } from './recoverySimulation.service.js';
 import { aiProviderService } from './aiProvider.service.js';
+import { getImpactScope } from '../rules/disruptionRules.js';
 
 export type DataTag = 'LIVE DATA' | 'CACHED DATA' | 'STALE DATA' | 'SIMULATED RESULT' | 'USER PROVIDED' | 'AI-GENERATED ANALYSIS' | 'UNAVAILABLE';
 
@@ -499,32 +500,72 @@ export const liveIntelligenceService = {
 
     const isSim = getIsSimulatedFilter();
     const simWhere = isSim !== undefined ? { isSimulated: isSim } : {};
+    const scenarioType = mapCategoryToScenario(input.category);
+    const scope = loc
+      ? getImpactScope({ location: loc.code, scenarioType, category: input.category })
+      : null;
+    const svcCode = input.affectedServiceCode?.trim().toUpperCase() || null;
 
-    // Check real DB services at this location if any exist
-    const [flights, trains, spareAssets, crewCount] = await Promise.all([
-      loc
+    // Check real DB services scoped by service code / modality / location / duration window
+    const [rawFlights, rawTrains, spareAssets] = await Promise.all([
+      loc && (!scope || scope.includeFlights)
         ? prisma.flight.findMany({
-            where: { ...simWhere, OR: [{ origin: loc.code }, { destination: loc.code }] },
-            include: { _count: { select: { bookings: true } } },
-            take: 8,
+            where: {
+              ...simWhere,
+              ...(svcCode
+                ? { flightNumber: svcCode }
+                : {
+                    OR: [
+                      { origin: { in: scope?.airLocations ?? [loc.code] } },
+                      { destination: { in: scope?.airLocations ?? [loc.code] } },
+                    ],
+                  }),
+            },
+            include: { _count: { select: { bookings: true, crewMembers: true } } },
+            orderBy: { scheduledDep: 'asc' },
+            take: 16,
           })
         : Promise.resolve([]),
-      loc
+      loc && (!scope || scope.includeTrains)
         ? prisma.train.findMany({
-            where: { ...simWhere, OR: [{ originStation: loc.code }, { destStation: loc.code }] },
-            include: { _count: { select: { bookings: true } } },
-            take: 8,
+            where: {
+              ...simWhere,
+              ...(svcCode
+                ? { trainNumber: svcCode }
+                : {
+                    OR: [
+                      { originStation: { in: scope?.railLocations ?? [loc.code] } },
+                      { destStation: { in: scope?.railLocations ?? [loc.code] } },
+                    ],
+                  }),
+            },
+            include: { _count: { select: { bookings: true, crewMembers: true } } },
+            orderBy: { scheduledDep: 'asc' },
+            take: 16,
           })
         : Promise.resolve([]),
       prisma.asset.findMany({ where: { ...simWhere, status: 'OPERATIONAL' }, take: 8 }),
-      prisma.crewMember.count({ where: simWhere }),
     ]);
+
+    const sliceByDuration = <T extends { scheduledDep: Date; status: string }>(rows: T[]) => {
+      if (svcCode || rows.length <= 1) return rows;
+      const anchor = (rows.find((r) => r.status === 'DELAYED' || r.status === 'CANCELLED') ?? rows[0]).scheduledDep.getTime();
+      const cutoff = anchor + effectiveDuration * 60_000;
+      const filtered = rows.filter((r) => r.scheduledDep.getTime() <= cutoff);
+      return filtered.length > 0 ? filtered : [rows[0]];
+    };
+
+    const flights = sliceByDuration(rawFlights);
+    const trains = sliceByDuration(rawTrains);
 
     const affectedFlightsCount = flights.length;
     const affectedTrainsCount = trains.length;
     const affectedPassengersCount =
       flights.reduce((sum, f) => sum + f._count.bookings, 0) +
       trains.reduce((sum, t) => sum + t._count.bookings, 0);
+    const crewCount =
+      flights.reduce((sum, f) => sum + f._count.crewMembers, 0) +
+      trains.reduce((sum, t) => sum + t._count.crewMembers, 0);
     const passengerImpactKnown = affectedPassengersCount > 0;
     const crewImpactKnown = crewCount > 0;
 
@@ -535,7 +576,6 @@ export const liveIntelligenceService = {
       { type: 'REBOOK_AND_BRIDGE', label: input.whatIf?.rebookPassengers || input.whatIf?.cancelService ? 'Cancel & Rebook / Multimodal Bridge (Selected)' : 'Rebook & Multimodal Bridge' },
     ];
 
-    const scenarioType = mapCategoryToScenario(input.category);
     const spareAircraftCount = input.whatIf?.useAlternativeAsset
       ? Math.max(1, spareAssets.filter((a) => a.type === 'AIRCRAFT').length)
       : spareAssets.filter((a) => a.type === 'AIRCRAFT').length;
@@ -554,7 +594,7 @@ export const liveIntelligenceService = {
         affectedPassengersCount,
         connectingJourneysCount: 0,
         specialNeedsPassengersCount: 0,
-        crewAtRiskCount: Math.max(1, affectedFlightsCount + affectedTrainsCount),
+        crewAtRiskCount: Math.max(0, crewCount),
         standbyCrewAvailableCount: 2,
         operationalSpareAircraftCount: spareAircraftCount,
         operationalSpareTrainsetCount: spareTrainsetCount,
@@ -571,7 +611,7 @@ export const liveIntelligenceService = {
         affectedTrainsCount,
         affectedPassengersCount,
         connectingJourneysCount: 0,
-        crewAtRiskCount: Math.max(1, affectedFlightsCount + affectedTrainsCount),
+        crewAtRiskCount: Math.max(0, crewCount),
         standbyCrewAvailableCount: 2,
         operationalSpareAircraftCount: spareAircraftCount,
         operationalSpareTrainsetCount: spareTrainsetCount,
@@ -642,6 +682,19 @@ export const liveIntelligenceService = {
         : 'INFRASTRUCTURE';
 
     const isSim = getIsSimulatedFilter();
+    const isSimulatedFlag = isSim === true;
+
+    let rootAssetId: string | null = null;
+    if (input.affectedServiceCode) {
+      const refCode = input.affectedServiceCode.trim().toUpperCase();
+      const [matchedAsset, matchedFlight, matchedTrain] = await Promise.all([
+        prisma.asset.findFirst({ where: { code: refCode, isSimulated: isSimulatedFlag } }),
+        prisma.flight.findFirst({ where: { flightNumber: refCode, isSimulated: isSimulatedFlag } }),
+        prisma.train.findFirst({ where: { trainNumber: refCode, isSimulated: isSimulatedFlag } }),
+      ]);
+      rootAssetId = matchedAsset?.id ?? matchedFlight?.aircraftAssetId ?? matchedTrain?.trainsetAssetId ?? null;
+    }
+
     const disruption = await prisma.disruption.create({
       data: {
         code,
@@ -653,7 +706,8 @@ export const liveIntelligenceService = {
         location: loc.code,
         scenarioType: mapCategoryToScenario(input.category),
         expectedDurationMin: input.expectedDurationMin,
-        isSimulated: isSim === true,
+        rootAssetId,
+        isSimulated: isSimulatedFlag,
       },
     });
 
