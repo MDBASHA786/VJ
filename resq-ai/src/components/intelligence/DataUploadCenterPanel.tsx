@@ -16,6 +16,7 @@ const ENTITY_OPTIONS: Array<{ value: ImportEntityType; label: string }> = [
   { value: 'AIRPORTS', label: 'Airport / Station Coordinates' },
   { value: 'RAILWAY', label: 'Railway Schedules' },
   { value: 'ASSETS', label: 'Infrastructure & Asset Records' },
+  { value: 'DISRUPTIONS', label: 'Disruptions (Auto-Analyzes & Plans)' },
 ];
 
 export default function DataUploadCenterPanel({

@@ -83,16 +83,18 @@ export const recoveryExecutionService = {
     // 4. Revalidate operational constraints against live DB
     const relatedLocations = getRelatedLocations(plan.disruption.location);
     const [assets, standbyCrew, altFlights, altTrains] = await Promise.all([
-      prisma.asset.findMany({ where: { location: { in: relatedLocations } } }),
-      prisma.crewMember.findMany({ where: { baseLocation: { in: relatedLocations }, status: 'STANDBY' } }),
+      prisma.asset.findMany({ where: { isSimulated: plan.disruption.isSimulated, location: { in: relatedLocations } } }),
+      prisma.crewMember.findMany({ where: { isSimulated: plan.disruption.isSimulated, baseLocation: { in: relatedLocations }, status: 'STANDBY' } }),
       prisma.flight.findMany({
         where: {
+          isSimulated: plan.disruption.isSimulated,
           status: { in: ['SCHEDULED', 'BOARDING'] },
           OR: [{ origin: { in: relatedLocations } }, { destination: { in: relatedLocations } }],
         },
       }),
       prisma.train.findMany({
         where: {
+          isSimulated: plan.disruption.isSimulated,
           status: { in: ['SCHEDULED', 'RUNNING'] },
           OR: [{ originStation: { in: relatedLocations } }, { destStation: { in: relatedLocations } }],
         },

@@ -124,7 +124,7 @@ describe('Step 11 – Real User Data Upload (CSV/XLSX) & Normal/Demo Isolation',
     expect(normRes.body.data.kpis.totalFlights).toBe(0);
   });
 
-  it('5. Bulk XLSX upload + Normal Mode disruption simulation reflects across disruptions, plans, approvals, agents, passengers, and assets', async () => {
+  it('5. Bulk XLSX upload with all sheets (including DISRUPTIONS) populates every module immediately in Normal Mode', async () => {
     await request(app).post('/api/v1/data-import/clear-normal').send({});
     const xlsxPath = path.resolve(__dirname, '../../demo-data/RESQ-AI-Demo-Data.xlsx');
     const buf = fs.readFileSync(xlsxPath);
@@ -135,26 +135,14 @@ describe('Step 11 – Real User Data Upload (CSV/XLSX) & Normal/Demo Isolation',
       .attach('file', buf, 'RESQ-AI-Demo-Data.xlsx');
 
     expect(bulkRes.status).toBe(201);
+    expect(bulkRes.body.data.ASSETS.accepted).toBe(20);
     expect(bulkRes.body.data.FLIGHTS.accepted).toBe(10);
-    expect(bulkRes.body.data.PASSENGERS.accepted).toBe(10);
-    expect(bulkRes.body.data.CREW.accepted).toBe(10);
-    expect(bulkRes.body.data.ASSETS.accepted).toBe(15);
+    expect(bulkRes.body.data.RAILWAY.accepted).toBe(5);
+    expect(bulkRes.body.data.CREW.accepted).toBe(12);
+    expect(bulkRes.body.data.PASSENGERS.accepted).toBe(14);
+    expect(bulkRes.body.data.DISRUPTIONS.accepted).toBe(2);
 
-    const simDisRes = await request(app)
-      .post('/api/v1/disruptions/simulate')
-      .set('X-Resq-Mode', 'normal')
-      .send({ scenarioType: 'SEVERE_WEATHER', location: 'BOM', expectedDurationMin: 120 });
-
-    expect(simDisRes.status).toBe(201);
-    const disruptionId = simDisRes.body.data.disruption.id;
-
-    const orchRes = await request(app)
-      .post(`/api/v1/disruptions/${disruptionId}/orchestrate`)
-      .set('X-Resq-Mode', 'normal')
-      .send({});
-    expect([200, 201]).toContain(orchRes.status);
-
-    const [disList, planList, wsPlans, agentRuns, paxRes, paxAffectedRes, assetRes, overviewRes] = await Promise.all([
+    const [disList, planList, wsPlans, agentRuns, paxRes, paxAffectedRes, assetRes, workOrdersRes, overviewRes, radarRes] = await Promise.all([
       request(app).get('/api/v1/disruptions').set('X-Resq-Mode', 'normal'),
       request(app).get('/api/v1/recovery-plans').set('X-Resq-Mode', 'normal'),
       request(app).get('/api/v1/approval-workspace/plans').set('X-Resq-Mode', 'normal'),
@@ -162,18 +150,25 @@ describe('Step 11 – Real User Data Upload (CSV/XLSX) & Normal/Demo Isolation',
       request(app).get('/api/v1/passengers').set('X-Resq-Mode', 'normal'),
       request(app).get('/api/v1/passengers/affected').set('X-Resq-Mode', 'normal'),
       request(app).get('/api/v1/assets').set('X-Resq-Mode', 'normal'),
+      request(app).get('/api/v1/work-orders').set('X-Resq-Mode', 'normal'),
       request(app).get('/api/v1/command-center/overview').set('X-Resq-Mode', 'normal'),
+      request(app).get('/api/v1/intelligence/predictive-radar').set('X-Resq-Mode', 'normal'),
     ]);
 
-    expect(disList.body.data.some((d: { id: string }) => d.id === disruptionId)).toBe(true);
-    expect(planList.body.data.length).toBeGreaterThanOrEqual(1);
-    expect(wsPlans.body.data.length).toBeGreaterThanOrEqual(1);
-    expect(agentRuns.body.data.length).toBeGreaterThanOrEqual(6);
-    expect(paxRes.body.data.length).toBe(10);
-    expect(paxAffectedRes.body.items.length).toBe(10);
-    expect(assetRes.body.data.length).toBe(17);
-    expect(overviewRes.body.data.kpis.activeDisruptions).toBeGreaterThanOrEqual(1);
-    expect(overviewRes.body.data.kpis.pendingApprovals).toBeGreaterThanOrEqual(1);
+    expect(disList.body.data.length).toBe(2);
+    expect(planList.body.data.length).toBe(2);
+    expect(wsPlans.body.data.length).toBe(2);
+    expect(agentRuns.body.data.length).toBeGreaterThanOrEqual(12);
+    expect(paxRes.body.data.length).toBe(12);
+    expect(paxAffectedRes.body.items.length).toBe(12);
+    expect(assetRes.body.data.length).toBe(20);
+    expect(workOrdersRes.body.data.length).toBeGreaterThanOrEqual(1);
+    expect(overviewRes.body.data.kpis.activeDisruptions).toBe(2);
+    expect(overviewRes.body.data.kpis.totalFlights).toBe(10);
+    expect(overviewRes.body.data.kpis.totalTrains).toBe(5);
+    expect(overviewRes.body.data.kpis.passengersAtRisk).toBeGreaterThan(0);
+    expect(overviewRes.body.data.kpis.pendingApprovals).toBe(2);
+    expect(radarRes.body.data.predictions.length).toBeGreaterThan(0);
 
     await request(app).post('/api/v1/data-import/clear-normal').send({});
   });

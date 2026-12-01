@@ -11,6 +11,7 @@ const VALID_ENTITIES = new Set<ImportEntityType>([
   'AIRPORTS',
   'RAILWAY',
   'ASSETS',
+  'DISRUPTIONS',
 ]);
 
 export const dataImportController = {

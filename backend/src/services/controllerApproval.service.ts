@@ -42,16 +42,18 @@ async function computeLiveValidationContext(
 ) {
   const relatedLocations = getRelatedLocations(disruption.location);
   const [assets, standbyCrew, altFlights, altTrains] = await Promise.all([
-    prisma.asset.findMany({ where: { location: { in: relatedLocations } } }),
-    prisma.crewMember.findMany({ where: { baseLocation: { in: relatedLocations }, status: 'STANDBY' } }),
+    prisma.asset.findMany({ where: { isSimulated: disruption.isSimulated, location: { in: relatedLocations } } }),
+    prisma.crewMember.findMany({ where: { isSimulated: disruption.isSimulated, baseLocation: { in: relatedLocations }, status: 'STANDBY' } }),
     prisma.flight.findMany({
       where: {
+        isSimulated: disruption.isSimulated,
         status: { in: ['SCHEDULED', 'BOARDING'] },
         OR: [{ origin: { in: relatedLocations } }, { destination: { in: relatedLocations } }],
       },
     }),
     prisma.train.findMany({
       where: {
+        isSimulated: disruption.isSimulated,
         status: { in: ['SCHEDULED', 'RUNNING'] },
         OR: [{ originStation: { in: relatedLocations } }, { destStation: { in: relatedLocations } }],
       },

@@ -3,8 +3,10 @@ import { prisma } from '../db/prisma.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { auditService } from './audit.service.js';
 import { locationProvider } from './providers/locationProvider.js';
+import { impactAnalysisService } from './impactAnalysis.service.js';
+import { agentOrchestrator } from '../agents/agentOrchestrator.js';
 
-export type ImportEntityType = 'FLIGHTS' | 'AIRCRAFT' | 'PASSENGERS' | 'CREW' | 'AIRPORTS' | 'RAILWAY' | 'ASSETS';
+export type ImportEntityType = 'FLIGHTS' | 'AIRCRAFT' | 'PASSENGERS' | 'CREW' | 'AIRPORTS' | 'RAILWAY' | 'ASSETS' | 'DISRUPTIONS';
 
 export interface ImportRowValidation {
   rowNumber: number;
@@ -43,6 +45,7 @@ const TARGET_FIELDS: Record<ImportEntityType, Array<{ key: string; label: string
     { key: 'terminal', label: 'Terminal', required: false, synonyms: ['terminal', 'term'] },
     { key: 'gate', label: 'Gate', required: false, synonyms: ['gate'] },
     { key: 'status', label: 'Flight Status', required: false, synonyms: ['status', 'flight_status'] },
+    { key: 'delayMinutes', label: 'Delay (min)', required: false, synonyms: ['delay_minutes', 'delay', 'delay_min'] },
   ],
   AIRCRAFT: [
     { key: 'aircraftCode', label: 'Aircraft ID', required: true, synonyms: ['aircraft_id', 'aircraft', 'code', 'tail', 'reg'] },
@@ -59,19 +62,27 @@ const TARGET_FIELDS: Record<ImportEntityType, Array<{ key: string; label: string
     { key: 'passengerId', label: 'Passenger ID', required: true, synonyms: ['passenger_id', 'pax_id', 'id'] },
     { key: 'fullName', label: 'Passenger Name', required: false, synonyms: ['name', 'full_name', 'passenger_name', 'pax_name'] },
     { key: 'email', label: 'Email', required: false, synonyms: ['email', 'contact_email'] },
-    { key: 'flightNumber', label: 'Flight Number', required: true, synonyms: ['flight_number', 'flight', 'flight_no'] },
+    { key: 'phone', label: 'Phone', required: false, synonyms: ['phone', 'mobile', 'contact_phone'] },
+    { key: 'flightNumber', label: 'Flight Number', required: false, synonyms: ['flight_number', 'flight', 'flight_no'] },
+    { key: 'trainNumber', label: 'Train Number', required: false, synonyms: ['train_number', 'train', 'train_no'] },
+    { key: 'seatNumber', label: 'Seat Number', required: false, synonyms: ['seat_number', 'seat'] },
+    { key: 'seatClass', label: 'Seat / Cabin Class', required: false, synonyms: ['seat_class', 'cabin', 'class'] },
+    { key: 'bookingStatus', label: 'Booking Status', required: false, synonyms: ['booking_status', 'status'] },
+    { key: 'connectingPnr', label: 'Connecting PNR', required: false, synonyms: ['connecting_pnr', 'connection_pnr', 'connection_booking'] },
     { key: 'passengerCount', label: 'Passenger Count', required: false, synonyms: ['passenger_count', 'pax_count', 'count'] },
     { key: 'connectingFlight', label: 'Connecting Flight', required: false, synonyms: ['connecting_flight', 'connection', 'next_flight'] },
     { key: 'specialNeeds', label: 'Special Assistance', required: false, synonyms: ['special_assistance', 'special_needs', 'prm', 'ssr'] },
-    { key: 'priority', label: 'Passenger Priority / Tier', required: false, synonyms: ['priority', 'tier', 'passenger_priority', 'cabin'] },
+    { key: 'priority', label: 'Passenger Priority / Tier', required: false, synonyms: ['priority', 'tier', 'passenger_priority'] },
   ],
   CREW: [
     { key: 'crewId', label: 'Crew ID', required: true, synonyms: ['crew_id', 'employee_code', 'emp_id', 'id'] },
     { key: 'name', label: 'Crew Name', required: false, synonyms: ['name', 'crew_name', 'full_name'] },
     { key: 'assignedFlight', label: 'Assigned Flight', required: false, synonyms: ['assigned_flight', 'flight', 'flight_number'] },
+    { key: 'assignedTrain', label: 'Assigned Train', required: false, synonyms: ['assigned_train', 'train', 'train_number'] },
     { key: 'qualification', label: 'Qualification / Role', required: true, synonyms: ['qualification', 'role', 'rank', 'type'] },
     { key: 'dutyStart', label: 'Duty Start', required: true, synonyms: ['duty_start', 'start_time', 'sign_on'] },
     { key: 'dutyEnd', label: 'Duty End', required: true, synonyms: ['duty_end', 'end_time', 'sign_off'] },
+    { key: 'dutyHoursUsed', label: 'Duty Hours Used', required: false, synonyms: ['duty_hours_used', 'hours_used', 'hours_logged'] },
     { key: 'availability', label: 'Availability / Status', required: true, synonyms: ['availability', 'status', 'state'] },
     { key: 'baseLocation', label: 'Base Location', required: false, synonyms: ['base', 'base_location', 'location'] },
   ],
@@ -91,6 +102,8 @@ const TARGET_FIELDS: Record<ImportEntityType, Array<{ key: string; label: string
     { key: 'scheduledDep', label: 'Scheduled Departure', required: true, synonyms: ['scheduled_dep', 'departure', 'std'] },
     { key: 'scheduledArr', label: 'Scheduled Arrival', required: true, synonyms: ['scheduled_arr', 'arrival', 'sta'] },
     { key: 'status', label: 'Status', required: false, synonyms: ['status', 'running_status'] },
+    { key: 'delayMinutes', label: 'Delay (min)', required: false, synonyms: ['delay_minutes', 'delay', 'delay_min'] },
+    { key: 'trainsetCode', label: 'Trainset Asset Code', required: false, synonyms: ['trainset_code', 'trainset', 'asset_code'] },
   ],
   ASSETS: [
     { key: 'code', label: 'Asset Code', required: true, synonyms: ['code', 'asset_code', 'asset_id', 'id'] },
@@ -99,6 +112,17 @@ const TARGET_FIELDS: Record<ImportEntityType, Array<{ key: string; label: string
     { key: 'location', label: 'Location', required: true, synonyms: ['location', 'station', 'airport', 'hub'] },
     { key: 'healthScore', label: 'Health Score (0-100)', required: false, synonyms: ['health', 'health_score', 'score'] },
     { key: 'status', label: 'Status', required: true, synonyms: ['status', 'state'] },
+  ],
+  DISRUPTIONS: [
+    { key: 'code', label: 'Disruption Code', required: false, synonyms: ['code', 'disruption_code', 'id'] },
+    { key: 'title', label: 'Title', required: true, synonyms: ['title', 'name', 'incident'] },
+    { key: 'location', label: 'Location Code', required: true, synonyms: ['location', 'location_code', 'hub', 'airport', 'station'] },
+    { key: 'category', label: 'Category', required: true, synonyms: ['category', 'type'] },
+    { key: 'severity', label: 'Severity', required: true, synonyms: ['severity', 'priority_level'] },
+    { key: 'expectedDurationMin', label: 'Expected Duration (min)', required: false, synonyms: ['expected_duration_min', 'duration', 'duration_min'] },
+    { key: 'scenarioType', label: 'Scenario Type', required: false, synonyms: ['scenario_type', 'scenario'] },
+    { key: 'rootAssetCode', label: 'Root Asset Code', required: false, synonyms: ['root_asset_code', 'asset_code', 'root_asset'] },
+    { key: 'description', label: 'Description', required: false, synonyms: ['description', 'details', 'notes'] },
   ],
 };
 
@@ -203,13 +227,14 @@ export const dataImportService = {
     const columnMapping = autoDetectMapping(params.entityType, columns, params.customMapping);
     const fields = TARGET_FIELDS[params.entityType];
 
-    // Load existing user-uploaded (isSimulated: false) keys for duplicate/update & flight reference validation
-    const [existingFlights, existingTrains, existingAssets, existingBookings, existingCrew] = await Promise.all([
+    // Load existing user-uploaded (isSimulated: false) keys for duplicate/update & reference validation
+    const [existingFlights, existingTrains, existingAssets, existingBookings, existingCrew, existingDisruptions] = await Promise.all([
       prisma.flight.findMany({ where: { isSimulated: false }, select: { flightNumber: true } }),
       prisma.train.findMany({ where: { isSimulated: false }, select: { trainNumber: true } }),
       prisma.asset.findMany({ where: { isSimulated: false }, select: { code: true } }),
       prisma.booking.findMany({ where: { isSimulated: false }, select: { pnr: true } }),
       prisma.crewMember.findMany({ where: { isSimulated: false }, select: { employeeCode: true } }),
+      prisma.disruption.findMany({ where: { isSimulated: false }, select: { code: true } }),
     ]);
 
     const flightSet = new Set(existingFlights.map((f) => f.flightNumber.toUpperCase()));
@@ -217,6 +242,7 @@ export const dataImportService = {
     const assetSet = new Set(existingAssets.map((a) => a.code.toUpperCase()));
     const bookingSet = new Set(existingBookings.map((b) => b.pnr.toUpperCase()));
     const crewSet = new Set(existingCrew.map((c) => c.employeeCode.toUpperCase()));
+    const disruptionSet = new Set(existingDisruptions.map((d) => d.code.toUpperCase()));
 
     const seenInFile = new Set<string>();
     const rows: ImportRowValidation[] = [];
@@ -257,8 +283,15 @@ export const dataImportService = {
         dedupKey = mapped.bookingId.toUpperCase();
         existsInDb = bookingSet.has(dedupKey);
         const flt = mapped.flightNumber.toUpperCase();
+        const trn = mapped.trainNumber.toUpperCase();
+        if (!flt && !trn) {
+          errors.push('Either Flight Number or Train Number is required');
+        }
         if (flt && flightSet.size > 0 && !flightSet.has(flt)) {
           errors.push(`Flight reference ${flt} not found in uploaded flights`);
+        }
+        if (trn && trainSet.size > 0 && !trainSet.has(trn)) {
+          errors.push(`Train reference ${trn} not found in uploaded trains`);
         }
       } else if (params.entityType === 'CREW') {
         dedupKey = mapped.crewId.toUpperCase();
@@ -277,6 +310,9 @@ export const dataImportService = {
       } else if (params.entityType === 'ASSETS') {
         dedupKey = mapped.code.toUpperCase();
         existsInDb = assetSet.has(dedupKey);
+      } else if (params.entityType === 'DISRUPTIONS') {
+        dedupKey = (mapped.code || `${mapped.location}-${mapped.title}`).toUpperCase();
+        existsInDb = Boolean(mapped.code && disruptionSet.has(mapped.code.toUpperCase()));
       }
 
       let status: ImportRowValidation['status'] = 'VALID_NEW';
@@ -339,7 +375,10 @@ export const dataImportService = {
         const flightNumber = m.flightNumber.toUpperCase();
         const dep = parseDateSafe(m.scheduledDep, m.flightDate) ?? new Date();
         const arr = parseDateSafe(m.scheduledArr, m.flightDate) ?? new Date(dep.getTime() + 2 * 3600_000);
-        const status = (m.status || 'SCHEDULED').toUpperCase();
+        const delayMinutes = m.delayMinutes ? Math.max(0, Math.round(Number(m.delayMinutes) || 0)) : 0;
+        const estDep = new Date(dep.getTime() + delayMinutes * 60_000);
+        const estArr = new Date(arr.getTime() + delayMinutes * 60_000);
+        const status = (m.status || (delayMinutes > 0 ? 'DELAYED' : 'SCHEDULED')).toUpperCase();
 
         let aircraftAssetId: string | undefined;
         if (m.aircraftCode) {
@@ -374,8 +413,9 @@ export const dataImportService = {
               destination: m.destination.toUpperCase(),
               scheduledDep: dep,
               scheduledArr: arr,
-              estimatedDep: dep,
-              estimatedArr: arr,
+              estimatedDep: estDep,
+              estimatedArr: estArr,
+              delayMinutes,
               status,
               aircraftAssetId: aircraftAssetId ?? existing.aircraftAssetId,
               isSimulated: false,
@@ -391,8 +431,9 @@ export const dataImportService = {
               destination: m.destination.toUpperCase(),
               scheduledDep: dep,
               scheduledArr: arr,
-              estimatedDep: dep,
-              estimatedArr: arr,
+              estimatedDep: estDep,
+              estimatedArr: estArr,
+              delayMinutes,
               status,
               aircraftAssetId,
               isSimulated: false,
@@ -432,9 +473,33 @@ export const dataImportService = {
         }
       } else if (preview.entityType === 'PASSENGERS') {
         const pnr = m.bookingId.toUpperCase();
-        const email = m.email || `${m.passengerId.toLowerCase()}@user-import.local`;
+        const email = (m.email || `${m.passengerId.toLowerCase()}@user-import.local`).toLowerCase();
+        const phone = m.phone || 'Not provided';
         const fullName = m.fullName || `Passenger ${m.passengerId}`;
-        const flight = await prisma.flight.findUnique({ where: { flightNumber: m.flightNumber.toUpperCase() } });
+        const flight = m.flightNumber
+          ? await prisma.flight.findUnique({ where: { flightNumber: m.flightNumber.toUpperCase() } })
+          : null;
+        const train = m.trainNumber
+          ? await prisma.train.findUnique({ where: { trainNumber: m.trainNumber.toUpperCase() } })
+          : null;
+        const connectingBooking = m.connectingPnr
+          ? await prisma.booking.findUnique({ where: { pnr: m.connectingPnr.toUpperCase() } })
+          : null;
+
+        const priorityUpper = (m.priority || 'STANDARD').toUpperCase();
+        const seatClass = (
+          m.seatClass ||
+          (priorityUpper === 'VIP' ? 'FIRST' : priorityUpper === 'GOLD' ? 'BUSINESS' : train ? 'CHAIR_CAR' : 'ECONOMY')
+        ).toUpperCase();
+        const seatNumber = m.seatNumber || 'Not provided';
+
+        const inferredStatus =
+          flight?.status === 'CANCELLED' || train?.status === 'CANCELLED'
+            ? 'DISRUPTED'
+            : flight?.status === 'DELAYED' || train?.status === 'DELAYED'
+            ? 'AT_RISK'
+            : 'CONFIRMED';
+        const bookingStatus = (m.bookingStatus || inferredStatus).toUpperCase();
 
         const specialNeedsVal =
           m.specialNeeds && !['no', 'false', 'none', '0', ''].includes(m.specialNeeds.toLowerCase())
@@ -446,14 +511,15 @@ export const dataImportService = {
           create: {
             fullName,
             email,
-            phone: 'Not provided',
-            tier: (m.priority || 'STANDARD').toUpperCase(),
+            phone,
+            tier: priorityUpper,
             specialNeeds: specialNeedsVal,
             isSimulated: false,
           },
           update: {
             fullName,
-            tier: (m.priority || 'STANDARD').toUpperCase(),
+            phone,
+            tier: priorityUpper,
             specialNeeds: specialNeedsVal,
             isSimulated: false,
           },
@@ -466,6 +532,11 @@ export const dataImportService = {
             data: {
               passengerId: passenger.id,
               flightId: flight?.id ?? existingBooking.flightId,
+              trainId: train?.id ?? existingBooking.trainId,
+              seatClass,
+              seatNumber,
+              connectionBookingId: connectingBooking?.id ?? existingBooking.connectionBookingId,
+              status: bookingStatus,
               isSimulated: false,
             },
           });
@@ -476,8 +547,11 @@ export const dataImportService = {
               pnr,
               passengerId: passenger.id,
               flightId: flight?.id ?? null,
-              seatNumber: 'Not provided',
-              status: 'CONFIRMED',
+              trainId: train?.id ?? null,
+              seatClass,
+              seatNumber,
+              connectionBookingId: connectingBooking?.id ?? null,
+              status: bookingStatus,
               isSimulated: false,
             },
           });
@@ -488,9 +562,13 @@ export const dataImportService = {
         const flight = m.assignedFlight
           ? await prisma.flight.findUnique({ where: { flightNumber: m.assignedFlight.toUpperCase() } })
           : null;
+        const train = m.assignedTrain
+          ? await prisma.train.findUnique({ where: { trainNumber: m.assignedTrain.toUpperCase() } })
+          : null;
         const start = parseDateSafe(m.dutyStart);
         const end = parseDateSafe(m.dutyEnd);
         const maxDutyHours = start && end ? Math.max(1, Math.round(((end.getTime() - start.getTime()) / 3600_000) * 10) / 10) : 12;
+        const dutyHoursUsed = m.dutyHoursUsed ? Math.max(0, Number(m.dutyHoursUsed) || 0) : 0;
 
         const existing = await prisma.crewMember.findUnique({ where: { employeeCode } });
         if (existing) {
@@ -502,7 +580,9 @@ export const dataImportService = {
               baseLocation: (m.baseLocation || existing.baseLocation).toUpperCase(),
               status: m.availability.toUpperCase(),
               maxDutyHours,
+              dutyHoursUsed,
               assignedFlightId: flight?.id ?? existing.assignedFlightId,
+              assignedTrainId: train?.id ?? existing.assignedTrainId,
               isSimulated: false,
             },
           });
@@ -516,8 +596,9 @@ export const dataImportService = {
               baseLocation: (m.baseLocation || 'UNSPECIFIED').toUpperCase(),
               status: m.availability.toUpperCase(),
               maxDutyHours,
-              dutyHoursUsed: 0,
+              dutyHoursUsed,
               assignedFlightId: flight?.id ?? null,
+              assignedTrainId: train?.id ?? null,
               isSimulated: false,
             },
           });
@@ -536,6 +617,13 @@ export const dataImportService = {
         const trainNumber = m.trainNumber.toUpperCase();
         const dep = parseDateSafe(m.scheduledDep) ?? new Date();
         const arr = parseDateSafe(m.scheduledArr) ?? new Date(dep.getTime() + 3 * 3600_000);
+        const delayMinutes = m.delayMinutes ? Math.max(0, Math.round(Number(m.delayMinutes) || 0)) : 0;
+        const estDep = new Date(dep.getTime() + delayMinutes * 60_000);
+        const estArr = new Date(arr.getTime() + delayMinutes * 60_000);
+        const trainset = m.trainsetCode
+          ? await prisma.asset.findUnique({ where: { code: m.trainsetCode.toUpperCase() } })
+          : null;
+        const status = (m.status || (delayMinutes > 0 ? 'DELAYED' : 'SCHEDULED')).toUpperCase();
         const existing = await prisma.train.findUnique({ where: { trainNumber } });
         if (existing) {
           await prisma.train.update({
@@ -547,9 +635,11 @@ export const dataImportService = {
               destStation: m.destStation.toUpperCase(),
               scheduledDep: dep,
               scheduledArr: arr,
-              estimatedDep: dep,
-              estimatedArr: arr,
-              status: (m.status || 'SCHEDULED').toUpperCase(),
+              estimatedDep: estDep,
+              estimatedArr: estArr,
+              delayMinutes,
+              status,
+              trainsetAssetId: trainset?.id ?? existing.trainsetAssetId,
               isSimulated: false,
             },
           });
@@ -564,9 +654,11 @@ export const dataImportService = {
               destStation: m.destStation.toUpperCase(),
               scheduledDep: dep,
               scheduledArr: arr,
-              estimatedDep: dep,
-              estimatedArr: arr,
-              status: (m.status || 'SCHEDULED').toUpperCase(),
+              estimatedDep: estDep,
+              estimatedArr: estArr,
+              delayMinutes,
+              status,
+              trainsetAssetId: trainset?.id ?? null,
               isSimulated: false,
             },
           });
@@ -604,6 +696,58 @@ export const dataImportService = {
           });
           importedNew++;
         }
+      } else if (preview.entityType === 'DISRUPTIONS') {
+        const code = (m.code || `USR-${Date.now().toString().slice(-5)}-${importedNew + 1}`).toUpperCase();
+        const rootAsset = m.rootAssetCode
+          ? await prisma.asset.findUnique({ where: { code: m.rootAssetCode.toUpperCase() } })
+          : null;
+        const expectedDurationMin = m.expectedDurationMin ? Math.max(15, Number(m.expectedDurationMin) || 120) : 120;
+        const sev = m.severity.toUpperCase();
+        const priority = sev === 'CRITICAL' ? 1 : sev === 'HIGH' ? 2 : sev === 'MEDIUM' ? 3 : 4;
+        const existing = await prisma.disruption.findUnique({ where: { code } });
+        let disruptionId: string;
+        if (existing) {
+          const updated = await prisma.disruption.update({
+            where: { code },
+            data: {
+              title: m.title,
+              description: m.description || m.title,
+              category: m.category.toUpperCase(),
+              scenarioType: m.scenarioType ? m.scenarioType.toUpperCase() : existing.scenarioType,
+              severity: sev,
+              priority,
+              location: m.location.toUpperCase(),
+              expectedDurationMin,
+              rootAssetId: rootAsset?.id ?? existing.rootAssetId,
+              isSimulated: false,
+            },
+          });
+          disruptionId = updated.id;
+          updatedExisting++;
+        } else {
+          const created = await prisma.disruption.create({
+            data: {
+              code,
+              title: m.title,
+              description: m.description || m.title,
+              category: m.category.toUpperCase(),
+              scenarioType: m.scenarioType ? m.scenarioType.toUpperCase() : null,
+              severity: sev,
+              priority,
+              status: 'DETECTED',
+              location: m.location.toUpperCase(),
+              expectedDurationMin,
+              rootAssetId: rootAsset?.id ?? null,
+              detectedAt: new Date(),
+              isSimulated: false,
+            },
+          });
+          disruptionId = created.id;
+          importedNew++;
+        }
+        // Run Impact Analysis + 6-Agent Pipeline so Recovery Plans, Approval Workspace, Work Orders & Agent Runs populate automatically (never auto-approved)
+        await impactAnalysisService.analyzeDisruption(disruptionId);
+        await agentOrchestrator.orchestrateDisruption(disruptionId);
       }
     }
 
@@ -705,18 +849,36 @@ export const dataImportService = {
 
     const SHEET_TO_ENTITY: Record<string, ImportEntityType> = {
       flights: 'FLIGHTS', flight: 'FLIGHTS',
-      passengers: 'PASSENGERS', passenger: 'PASSENGERS', pax: 'PASSENGERS',
+      passengers: 'PASSENGERS', passenger: 'PASSENGERS', pax: 'PASSENGERS', bookings: 'PASSENGERS',
       crew: 'CREW',
       assets: 'ASSETS', asset: 'ASSETS',
       aircraft: 'AIRCRAFT',
       railway: 'RAILWAY', trains: 'RAILWAY', train: 'RAILWAY',
       airports: 'AIRPORTS', airport: 'AIRPORTS',
+      disruptions: 'DISRUPTIONS', disruption: 'DISRUPTIONS',
     };
 
-    for (const sheetName of workbook.SheetNames) {
+    const ORDER: Record<ImportEntityType, number> = {
+      AIRPORTS: 0,
+      ASSETS: 1,
+      AIRCRAFT: 2,
+      FLIGHTS: 3,
+      RAILWAY: 4,
+      CREW: 5,
+      PASSENGERS: 6,
+      DISRUPTIONS: 7,
+    };
+
+    const sortedSheets = [...workbook.SheetNames].sort((a, b) => {
+      const ea = SHEET_TO_ENTITY[a.toLowerCase().trim()];
+      const eb = SHEET_TO_ENTITY[b.toLowerCase().trim()];
+      return (ea ? ORDER[ea] : 99) - (eb ? ORDER[eb] : 99);
+    });
+
+    for (const sheetName of sortedSheets) {
       const entityType = SHEET_TO_ENTITY[sheetName.toLowerCase().trim()];
       if (!entityType) {
-        results[sheetName] = { accepted: 0, rejected: 0, errors: [`Sheet "${sheetName}" does not match a known entity type. Use: FLIGHTS, PASSENGERS, CREW, ASSETS, AIRCRAFT, RAILWAY, AIRPORTS.`] };
+        results[sheetName] = { accepted: 0, rejected: 0, errors: [`Sheet "${sheetName}" does not match a known entity type. Use: FLIGHTS, RAILWAY, PASSENGERS, CREW, ASSETS, AIRCRAFT, AIRPORTS, DISRUPTIONS.`] };
         continue;
       }
 
@@ -751,6 +913,13 @@ export const dataImportService = {
 
   async clearNormalModeData() {
     await prisma.$transaction([
+      prisma.notification.deleteMany({ where: { isSimulated: false } }),
+      prisma.controllerDecision.deleteMany({ where: { recoveryPlan: { isSimulated: false } } }),
+      prisma.recoveryOption.deleteMany({ where: { isSimulated: false } }),
+      prisma.recoveryPlan.deleteMany({ where: { isSimulated: false } }),
+      prisma.agentRun.deleteMany({ where: { isSimulated: false } }),
+      prisma.workOrder.deleteMany({ where: { isSimulated: false } }),
+      prisma.disruptionImpact.deleteMany({ where: { isSimulated: false } }),
       prisma.booking.deleteMany({ where: { isSimulated: false } }),
       prisma.passenger.deleteMany({ where: { isSimulated: false } }),
       prisma.crewMember.deleteMany({ where: { isSimulated: false } }),

@@ -1548,7 +1548,7 @@ export interface ProvidersHealthResult {
   aiExtractor: { provider: string; configured: boolean; requiresApiKey: boolean };
 }
 
-export type ImportEntityType = 'FLIGHTS' | 'AIRCRAFT' | 'PASSENGERS' | 'CREW' | 'AIRPORTS' | 'RAILWAY' | 'ASSETS';
+export type ImportEntityType = 'FLIGHTS' | 'AIRCRAFT' | 'PASSENGERS' | 'CREW' | 'AIRPORTS' | 'RAILWAY' | 'ASSETS' | 'DISRUPTIONS';
 
 export interface ImportRowValidation {
   rowNumber: number;

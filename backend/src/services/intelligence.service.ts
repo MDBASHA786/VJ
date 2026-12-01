@@ -4,6 +4,7 @@ import { getRelatedLocations } from '../rules/disruptionRules.js';
 import { validateRecoveryOption, type StrategyType } from './recoveryValidation.service.js';
 import { simulateRecoveryOption } from './recoverySimulation.service.js';
 import { weatherService } from './weather.service.js';
+import { getIsSimulatedFilter } from '../middleware/modeContext.js';
 
 // Deterministic emission factors (kg CO2 per passenger-km, clearly documented assumptions)
 const EMISSION_FACTORS_KG_PER_PAX_KM = {
@@ -306,10 +307,10 @@ export const intelligenceService = {
     const durationFactor = Math.max(0.5, params.durationMin / Math.max(30, disruption.expectedDurationMin));
     const relatedLocations = getRelatedLocations(disruption.location);
     const [assets, standbyCrew, altFlights, altTrains] = await Promise.all([
-      prisma.asset.findMany({ where: { location: { in: relatedLocations } } }),
-      prisma.crewMember.findMany({ where: { baseLocation: { in: relatedLocations }, status: 'STANDBY' } }),
-      prisma.flight.findMany({ where: { status: { in: ['SCHEDULED', 'BOARDING'] }, OR: [{ origin: { in: relatedLocations } }, { destination: { in: relatedLocations } }] } }),
-      prisma.train.findMany({ where: { status: { in: ['SCHEDULED', 'RUNNING'] }, OR: [{ originStation: { in: relatedLocations } }, { destStation: { in: relatedLocations } }] } }),
+      prisma.asset.findMany({ where: { isSimulated: disruption.isSimulated, location: { in: relatedLocations } } }),
+      prisma.crewMember.findMany({ where: { isSimulated: disruption.isSimulated, baseLocation: { in: relatedLocations }, status: 'STANDBY' } }),
+      prisma.flight.findMany({ where: { isSimulated: disruption.isSimulated, status: { in: ['SCHEDULED', 'BOARDING'] }, OR: [{ origin: { in: relatedLocations } }, { destination: { in: relatedLocations } }] } }),
+      prisma.train.findMany({ where: { isSimulated: disruption.isSimulated, status: { in: ['SCHEDULED', 'RUNNING'] }, OR: [{ originStation: { in: relatedLocations } }, { destStation: { in: relatedLocations } }] } }),
     ]);
 
     const extraCancelledFlight = params.cancelFlightId
@@ -638,11 +639,13 @@ export const intelligenceService = {
    * Part 6: Predictive Disruption Radar (30–60 min early-warning advisories, never confirmed disruptions).
    */
   async getPredictiveRadar() {
+    const isSim = getIsSimulatedFilter();
+    const simWhere = isSim !== undefined ? { isSimulated: isSim } : {};
     const [wxData, degradedAssets, activeFlights, activeTrains] = await Promise.all([
       weatherService.getObservations(),
-      prisma.asset.findMany({ where: { status: { in: ['DEGRADED', 'FAULTED'] } }, take: 15 }),
-      prisma.flight.findMany({ where: { status: { in: ['SCHEDULED', 'BOARDING', 'DELAYED'] } }, select: { origin: true, destination: true, flightNumber: true } }),
-      prisma.train.findMany({ where: { status: { in: ['SCHEDULED', 'RUNNING', 'DELAYED'] } }, select: { originStation: true, destStation: true, trainNumber: true } }),
+      prisma.asset.findMany({ where: { ...simWhere, status: { in: ['DEGRADED', 'FAULTED'] } }, take: 15 }),
+      prisma.flight.findMany({ where: { ...simWhere, status: { in: ['SCHEDULED', 'BOARDING', 'DELAYED'] } }, select: { origin: true, destination: true, flightNumber: true } }),
+      prisma.train.findMany({ where: { ...simWhere, status: { in: ['SCHEDULED', 'RUNNING', 'DELAYED'] } }, select: { originStation: true, destStation: true, trainNumber: true } }),
     ]);
 
     const predictions: Array<{
@@ -841,7 +844,9 @@ export const intelligenceService = {
    * Part 10: Learning from Controller Overrides (transparent pattern analysis, never overrides safety rules).
    */
   async getOverridePatterns() {
+    const isSim = getIsSimulatedFilter();
     const decisions = await prisma.controllerDecision.findMany({
+      where: isSim !== undefined ? { recoveryPlan: { isSimulated: isSim } } : undefined,
       orderBy: { decidedAt: 'desc' },
       take: 100,
       include: {
@@ -894,6 +899,7 @@ export const intelligenceService = {
     const related = getRelatedLocations(disruption.location);
     const trains = await prisma.train.findMany({
       where: {
+        isSimulated: disruption.isSimulated,
         status: { in: ['SCHEDULED', 'RUNNING'] },
         OR: [{ originStation: { in: related } }, { destStation: { in: related } }],
       },
@@ -928,7 +934,7 @@ export const intelligenceService = {
     const related = getRelatedLocations(disruption.location);
 
     const standby = await prisma.crewMember.findMany({
-      where: { baseLocation: { in: related }, status: 'STANDBY' },
+      where: { isSimulated: disruption.isSimulated, baseLocation: { in: related }, status: 'STANDBY' },
       take: 10,
     });
 
