@@ -42,6 +42,7 @@ export const impactAnalysisService = {
     // 1. Identify impacted Flights
     const impactedFlights = await prisma.flight.findMany({
       where: {
+        isSimulated: disruption.isSimulated,
         OR: [
           { origin: { in: relatedLocations } },
           { destination: { in: relatedLocations } },
@@ -66,6 +67,7 @@ export const impactAnalysisService = {
     // 2. Identify impacted Trains
     const impactedTrains = await prisma.train.findMany({
       where: {
+        isSimulated: disruption.isSimulated,
         OR: [
           { originStation: { in: relatedLocations } },
           { destStation: { in: relatedLocations } },
@@ -152,6 +154,7 @@ export const impactAnalysisService = {
       rootAssetId,
       expectedDurationMin: disruption.expectedDurationMin,
       relatedServiceCount: impactedFlights.length + impactedTrains.length,
+      isSimulated: disruption.isSimulated,
     });
 
     // 6. Store DisruptionImpact records idempotently inside a transaction
@@ -212,7 +215,7 @@ export const impactAnalysisService = {
           passengersAffected: new Set(f.bookings.map((b) => b.passengerId)).size,
           connectionsAtRisk: connRisk,
           crewAtRisk: crewRisk,
-          isSimulated: true,
+          isSimulated: disruption.isSimulated,
         });
       }
 
@@ -237,7 +240,7 @@ export const impactAnalysisService = {
           passengersAffected: new Set(t.bookings.map((b) => b.passengerId)).size,
           connectionsAtRisk: connRisk,
           crewAtRisk: crewRisk,
-          isSimulated: true,
+          isSimulated: disruption.isSimulated,
         });
       }
 

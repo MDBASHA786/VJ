@@ -15,11 +15,13 @@ export const assetIntelligenceService = {
     rootAssetId: string | null;
     expectedDurationMin: number;
     relatedServiceCount: number;
+    isSimulated?: boolean;
   }) {
-    const { disruptionId, scenarioType, location, rootAssetId, expectedDurationMin, relatedServiceCount } = params;
+    const { disruptionId, scenarioType, location, rootAssetId, expectedDurationMin, relatedServiceCount, isSimulated } = params;
 
     const candidateAssets = await prisma.asset.findMany({
       where: {
+        ...(isSimulated !== undefined ? { isSimulated } : {}),
         OR: [
           ...(rootAssetId ? [{ id: rootAssetId }] : []),
           { location: { contains: location } },
@@ -95,7 +97,7 @@ export const assetIntelligenceService = {
                 : 'Airport & Fleet Engineering',
               estimatedResolutionAt: new Date(Date.now() + expectedDurationMin * 60_000),
               approvedByController: false,
-              isSimulated: true,
+              isSimulated: isSimulated ?? true,
             },
             include: { asset: true },
           });

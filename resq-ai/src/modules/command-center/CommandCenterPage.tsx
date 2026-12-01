@@ -182,7 +182,9 @@ export default function CommandCenterPage() {
                 { label: 'Imported Flights', value: normalSummary.flights },
                 { label: 'Aircraft Records', value: normalSummary.aircraft },
                 { label: 'Passenger Records', value: normalSummary.passengers },
+                { label: 'Bookings', value: normalSummary.bookings },
                 { label: 'Crew Records', value: normalSummary.crew },
+                { label: 'Assets', value: normalSummary.assets },
                 { label: 'Railway Schedules', value: normalSummary.trains },
                 { label: 'Active Disruptions', value: normalSummary.activeDisruptions },
                 { label: 'Recovery Plans', value: normalSummary.recoveryPlans },
@@ -208,7 +210,7 @@ export default function CommandCenterPage() {
           }}
         />
         <div ref={analyzeSectionRef}>
-          <AnalyzeDisruptionPanel prefill={analyzePrefill} />
+          <AnalyzeDisruptionPanel prefill={analyzePrefill} onCreated={() => void loadOverview()} />
         </div>
       </div>
 

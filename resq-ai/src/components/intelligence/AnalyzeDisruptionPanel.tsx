@@ -17,8 +17,10 @@ const EXAMPLE_PROMPTS = [
 
 export default function AnalyzeDisruptionPanel({
   prefill,
+  onCreated,
 }: {
   prefill?: { locationCode: string; description: string } | null;
+  onCreated?: () => void;
 }) {
   const navigate = useNavigate();
   const [description, setDescription] = useState('');
@@ -121,6 +123,7 @@ export default function AnalyzeDisruptionPanel({
         disruptionCode: res.data.disruption.code,
         planCode: res.data.recoveryPlan.code,
       });
+      onCreated?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create recovery plan');
     } finally {

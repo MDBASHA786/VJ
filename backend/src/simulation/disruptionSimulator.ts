@@ -2,6 +2,7 @@ import { prisma } from '../db/prisma.js';
 import { auditService } from '../services/audit.service.js';
 import { impactAnalysisService } from '../services/impactAnalysis.service.js';
 import { classifyDisruption, type ScenarioType } from '../rules/disruptionRules.js';
+import { getIsSimulatedFilter } from '../middleware/modeContext.js';
 
 export interface ScenarioDefinition {
   scenarioType: ScenarioType;
@@ -116,9 +117,13 @@ export const disruptionSimulator = {
     const expectedDurationMin = input.expectedDurationMin ?? template.expectedDurationMin;
     const targetAssetCode = input.assetCode ?? template.defaultAssetCode;
 
-    const rootAsset = targetAssetCode
+    const isSim = getIsSimulatedFilter();
+    const isSimulatedFlag = isSim !== undefined ? isSim : true;
+
+    const rawRootAsset = targetAssetCode
       ? await prisma.asset.findUnique({ where: { code: targetAssetCode } })
       : null;
+    const rootAsset = rawRootAsset && rawRootAsset.isSimulated === isSimulatedFlag ? rawRootAsset : null;
 
     // 1. Deterministic Detection & Classification
     const classification = classifyDisruption({
@@ -134,7 +139,7 @@ export const disruptionSimulator = {
     const created = await prisma.disruption.create({
       data: {
         code,
-        title: `[SIMULATED] ${template.name} – ${location}`,
+        title: `${isSimulatedFlag ? '[SIMULATED] ' : ''}${template.name} – ${location}`,
         description: input.description ?? template.description,
         category: classification.category,
         scenarioType: template.scenarioType,
@@ -145,7 +150,7 @@ export const disruptionSimulator = {
         expectedDurationMin,
         rootAssetId: rootAsset?.id ?? null,
         detectedAt: new Date(),
-        isSimulated: true,
+        isSimulated: isSimulatedFlag,
       },
       include: { rootAsset: true },
     });
@@ -164,7 +169,7 @@ export const disruptionSimulator = {
         expectedDurationMin,
         severity: classification.severity,
         classificationReason: classification.classificationReason,
-        isSimulated: true,
+        isSimulated: isSimulatedFlag,
       },
     });
 

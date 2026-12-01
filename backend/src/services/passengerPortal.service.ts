@@ -1,6 +1,7 @@
 import { prisma } from '../db/prisma.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { auditService } from './audit.service.js';
+import { getIsSimulatedFilter } from '../middleware/modeContext.js';
 
 function maskEmail(email: string): string {
   const [u, d] = email.split('@');
@@ -18,8 +19,10 @@ export const passengerPortalService = {
     tier?: string;
     disruptionId?: string;
   }) {
+    const isSim = getIsSimulatedFilter();
     const passengers = await prisma.passenger.findMany({
       where: {
+        ...(isSim !== undefined ? { isSimulated: isSim } : {}),
         ...(params.tier ? { tier: params.tier } : {}),
         ...(params.search
           ? {

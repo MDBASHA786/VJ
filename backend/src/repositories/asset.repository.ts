@@ -48,6 +48,8 @@ export const assetRepository = {
 export const workOrderRepository = {
   async findMany(params: { status?: string; assetId?: string; limit: number; offset: number }) {
     const where: Record<string, unknown> = {};
+    const isSim = getIsSimulatedFilter();
+    if (isSim !== undefined) where.isSimulated = isSim;
     if (params.status) where.status = params.status;
     if (params.assetId) where.assetId = params.assetId;
     const [items, total] = await Promise.all([

@@ -57,6 +57,8 @@ export const disruptionRepository = {
 export const recoveryPlanRepository = {
   async findMany(params: { status?: string; disruptionId?: string; limit: number; offset: number }) {
     const where: Record<string, unknown> = {};
+    const isSim = getIsSimulatedFilter();
+    if (isSim !== undefined) where.isSimulated = isSim;
     if (params.status) where.status = params.status;
     if (params.disruptionId) where.disruptionId = params.disruptionId;
     const [items, total] = await Promise.all([
@@ -133,6 +135,8 @@ export const notificationRepository = {
 export const agentRunRepository = {
   async findMany(params: { disruptionId?: string; status?: string; limit: number; offset: number }) {
     const where: Record<string, unknown> = {};
+    const isSim = getIsSimulatedFilter();
+    if (isSim !== undefined) where.isSimulated = isSim;
     if (params.disruptionId) where.disruptionId = params.disruptionId;
     if (params.status) where.status = params.status;
     const [items, total] = await Promise.all([

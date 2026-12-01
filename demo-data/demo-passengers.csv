@@ -1,0 +1,11 @@
+bookingId,passengerId,fullName,email,flightNumber,specialNeeds,priority
+BK-UK901-001,PAX001,Arjun Sharma,arjun.sharma@email.com,UK-901,,ECONOMY
+BK-UK901-002,PAX002,Priya Patel,priya.patel@email.com,UK-901,WHEELCHAIR,ECONOMY
+BK-UK901-003,PAX003,Rahul Mehta,rahul.mehta@email.com,UK-901,,BUSINESS
+BK-AI101-001,PAX004,Sunita Reddy,sunita.reddy@email.com,AI-101,,ECONOMY
+BK-AI101-002,PAX005,Vikram Singh,vikram.singh@email.com,AI-101,,ECONOMY
+BK-6E401-001,PAX006,Ananya Krishnan,ananya.k@email.com,6E-401,VGML,ECONOMY
+BK-6E401-002,PAX007,Deepak Nair,deepak.nair@email.com,6E-401,,ECONOMY
+BK-UK902-001,PAX008,Meera Iyer,meera.iyer@email.com,UK-902,,ECONOMY
+BK-UK905-001,PAX009,Suresh Kumar,suresh.kumar@email.com,UK-905,,ECONOMY
+BK-SG501-001,PAX010,Kavitha Rao,kavitha.rao@email.com,SG-501,,ECONOMY

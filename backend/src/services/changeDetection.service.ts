@@ -63,9 +63,10 @@ export const changeDetectionService = {
 
     const relatedLocations = getRelatedLocations(disruption.location);
     const [assets, crewLimitRiskCount] = await Promise.all([
-      prisma.asset.findMany({ where: { location: { in: relatedLocations } } }),
+      prisma.asset.findMany({ where: { isSimulated: disruption.isSimulated, location: { in: relatedLocations } } }),
       prisma.crewMember.count({
         where: {
+          isSimulated: disruption.isSimulated,
           baseLocation: { in: relatedLocations },
           status: 'LIMIT_RISK',
         },

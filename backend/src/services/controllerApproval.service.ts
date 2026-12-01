@@ -5,6 +5,7 @@ import { validateRecoveryOption, type StrategyType } from './recoveryValidation.
 import { simulateRecoveryOption } from './recoverySimulation.service.js';
 import { auditService } from './audit.service.js';
 import { agentOrchestrator } from '../agents/agentOrchestrator.js';
+import { getIsSimulatedFilter } from '../middleware/modeContext.js';
 
 async function loadPlanWithContext(planId: string) {
   const plan = await prisma.recoveryPlan.findUnique({
@@ -143,6 +144,8 @@ function formatOption(o: Awaited<ReturnType<typeof loadPlanWithContext>>['option
 export const controllerApprovalService = {
   async listWorkspacePlans(filters: { status?: string; severity?: string; priority?: number }) {
     const where: Record<string, unknown> = {};
+    const isSim = getIsSimulatedFilter();
+    if (isSim !== undefined) where.isSimulated = isSim;
     if (filters.status) where.status = filters.status;
     if (filters.severity || filters.priority) {
       where.disruption = {

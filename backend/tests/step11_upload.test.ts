@@ -1,6 +1,8 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import request from 'supertest';
 import * as XLSX from 'xlsx';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createApp } from '../src/app.js';
 import { prisma } from '../src/db/prisma.js';
 
@@ -120,5 +122,59 @@ describe('Step 11 – Real User Data Upload (CSV/XLSX) & Normal/Demo Isolation',
 
     const normRes = await request(app).get('/api/v1/command-center/overview').set('X-Resq-Mode', 'normal');
     expect(normRes.body.data.kpis.totalFlights).toBe(0);
+  });
+
+  it('5. Bulk XLSX upload + Normal Mode disruption simulation reflects across disruptions, plans, approvals, agents, passengers, and assets', async () => {
+    await request(app).post('/api/v1/data-import/clear-normal').send({});
+    const xlsxPath = path.resolve(__dirname, '../../demo-data/RESQ-AI-Demo-Data.xlsx');
+    const buf = fs.readFileSync(xlsxPath);
+
+    const bulkRes = await request(app)
+      .post('/api/v1/data-import/bulk')
+      .set('X-Resq-Mode', 'normal')
+      .attach('file', buf, 'RESQ-AI-Demo-Data.xlsx');
+
+    expect(bulkRes.status).toBe(201);
+    expect(bulkRes.body.data.FLIGHTS.accepted).toBe(10);
+    expect(bulkRes.body.data.PASSENGERS.accepted).toBe(10);
+    expect(bulkRes.body.data.CREW.accepted).toBe(10);
+    expect(bulkRes.body.data.ASSETS.accepted).toBe(15);
+
+    const simDisRes = await request(app)
+      .post('/api/v1/disruptions/simulate')
+      .set('X-Resq-Mode', 'normal')
+      .send({ scenarioType: 'SEVERE_WEATHER', location: 'BOM', expectedDurationMin: 120 });
+
+    expect(simDisRes.status).toBe(201);
+    const disruptionId = simDisRes.body.data.disruption.id;
+
+    const orchRes = await request(app)
+      .post(`/api/v1/disruptions/${disruptionId}/orchestrate`)
+      .set('X-Resq-Mode', 'normal')
+      .send({});
+    expect([200, 201]).toContain(orchRes.status);
+
+    const [disList, planList, wsPlans, agentRuns, paxRes, paxAffectedRes, assetRes, overviewRes] = await Promise.all([
+      request(app).get('/api/v1/disruptions').set('X-Resq-Mode', 'normal'),
+      request(app).get('/api/v1/recovery-plans').set('X-Resq-Mode', 'normal'),
+      request(app).get('/api/v1/approval-workspace/plans').set('X-Resq-Mode', 'normal'),
+      request(app).get('/api/v1/agent-runs').set('X-Resq-Mode', 'normal'),
+      request(app).get('/api/v1/passengers').set('X-Resq-Mode', 'normal'),
+      request(app).get('/api/v1/passengers/affected').set('X-Resq-Mode', 'normal'),
+      request(app).get('/api/v1/assets').set('X-Resq-Mode', 'normal'),
+      request(app).get('/api/v1/command-center/overview').set('X-Resq-Mode', 'normal'),
+    ]);
+
+    expect(disList.body.data.some((d: { id: string }) => d.id === disruptionId)).toBe(true);
+    expect(planList.body.data.length).toBeGreaterThanOrEqual(1);
+    expect(wsPlans.body.data.length).toBeGreaterThanOrEqual(1);
+    expect(agentRuns.body.data.length).toBeGreaterThanOrEqual(6);
+    expect(paxRes.body.data.length).toBe(10);
+    expect(paxAffectedRes.body.items.length).toBe(10);
+    expect(assetRes.body.data.length).toBe(17);
+    expect(overviewRes.body.data.kpis.activeDisruptions).toBeGreaterThanOrEqual(1);
+    expect(overviewRes.body.data.kpis.pendingApprovals).toBeGreaterThanOrEqual(1);
+
+    await request(app).post('/api/v1/data-import/clear-normal').send({});
   });
 });

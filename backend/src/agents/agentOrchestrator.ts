@@ -36,6 +36,7 @@ interface RecordedAgentStep {
   errorMessage: string | null;
   startedAt: Date;
   completedAt: Date;
+  isSimulated?: boolean;
 }
 
 async function persistAgentStep(
@@ -60,7 +61,7 @@ async function persistAgentStep(
       errorMessage: step.errorMessage,
       startedAt: step.startedAt,
       completedAt: step.completedAt,
-      isSimulated: true,
+      isSimulated: step.isSimulated ?? true,
     },
   });
 
@@ -156,6 +157,7 @@ export const agentOrchestrator = {
       errorMessage: a1Ai.errorMessage,
       startedAt: a1Start,
       completedAt: a1End,
+      isSimulated: disruption.isSimulated,
     });
 
     // -----------------------------------------------------------------------
@@ -219,6 +221,7 @@ export const agentOrchestrator = {
           errorMessage: ai.errorMessage,
           startedAt: start,
           completedAt: end,
+          isSimulated: disruption.isSimulated,
         });
         return { impact, run };
       })(),
@@ -228,6 +231,7 @@ export const agentOrchestrator = {
         const [assets, workOrders, standbyCrew, altFlights, altTrains] = await Promise.all([
           prisma.asset.findMany({
             where: {
+              isSimulated: disruption.isSimulated,
               OR: [
                 ...(disruption.rootAssetId ? [{ id: disruption.rootAssetId }] : []),
                 { location: { in: relatedLocations } },
@@ -240,18 +244,21 @@ export const agentOrchestrator = {
           }),
           prisma.crewMember.findMany({
             where: {
+              isSimulated: disruption.isSimulated,
               baseLocation: { in: relatedLocations },
               status: 'STANDBY',
             },
           }),
           prisma.flight.findMany({
             where: {
+              isSimulated: disruption.isSimulated,
               status: { in: ['SCHEDULED', 'BOARDING'] },
               OR: [{ origin: { in: relatedLocations } }, { destination: { in: relatedLocations } }],
             },
           }),
           prisma.train.findMany({
             where: {
+              isSimulated: disruption.isSimulated,
               status: { in: ['SCHEDULED', 'RUNNING'] },
               OR: [{ originStation: { in: relatedLocations } }, { destStation: { in: relatedLocations } }],
             },
@@ -322,6 +329,7 @@ export const agentOrchestrator = {
           errorMessage: ai.errorMessage,
           startedAt: start,
           completedAt: end,
+          isSimulated: disruption.isSimulated,
         });
 
         return {
@@ -545,6 +553,7 @@ export const agentOrchestrator = {
       errorMessage: evaluatedOptions.find((o) => o.errorMessage)?.errorMessage ?? null,
       startedAt: a4Start,
       completedAt: a4End,
+      isSimulated: disruption.isSimulated,
     });
 
     // Persist RecoveryPlan & RecoveryOptions (status = PENDING_APPROVAL if executable, DRAFT if all blocked)
@@ -559,7 +568,7 @@ export const agentOrchestrator = {
         aiExplanation: executableOptions[0]?.aiExplanation ?? recommendationSummary,
         lastEvaluatedAt: new Date(),
         snapshotJson: JSON.stringify(snapshot),
-        isSimulated: true,
+        isSimulated: disruption.isSimulated,
         options: {
           create: evaluatedOptions.map((o) => ({
             code: o.code,
@@ -593,7 +602,7 @@ export const agentOrchestrator = {
                 : 'Viable alternative pending controller trade-off review.',
             aiExplanation: o.aiExplanation,
             isRecommended: o.code === recommendedCode,
-            isSimulated: true,
+            isSimulated: disruption.isSimulated,
           })),
         },
       },
@@ -667,6 +676,7 @@ export const agentOrchestrator = {
       errorMessage: a5Ai.errorMessage,
       startedAt: a5Start,
       completedAt: a5End,
+      isSimulated: disruption.isSimulated,
     });
 
     // -----------------------------------------------------------------------
@@ -774,6 +784,7 @@ export const agentOrchestrator = {
       errorMessage: ai.errorMessage,
       startedAt: start,
       completedAt: end,
+      isSimulated: disruption.isSimulated,
     });
 
     return {

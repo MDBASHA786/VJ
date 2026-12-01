@@ -6,6 +6,7 @@ import {
 } from '../repositories/disruption.repository.js';
 import { auditService } from './audit.service.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { getIsSimulatedFilter } from '../middleware/modeContext.js';
 
 export const disruptionService = {
   listDisruptions: (params: { status?: string; severity?: string; category?: string; search?: string; limit: number; offset: number }) =>
@@ -22,10 +23,11 @@ export const disruptionService = {
     severity: string; priority?: number; status?: string; location: string; rootAssetId?: string | null;
   }) {
     const code = data.code ?? `D-${Math.floor(100 + Math.random() * 900)}`;
+    const isSim = getIsSimulatedFilter();
     const created = await disruptionRepository.create({
       ...data,
       code,
-      isSimulated: true,
+      isSimulated: isSim !== undefined ? isSim : true,
     });
     await auditService.log({
       disruptionId: created.id,
@@ -65,9 +67,9 @@ export const disruptionService = {
   },
 
   async createRecoveryPlan(data: { code?: string; disruptionId: string; version?: number; status?: string }) {
-    await this.getDisruption(data.disruptionId);
+    const disruption = await this.getDisruption(data.disruptionId);
     const code = data.code ?? `RP-${Math.floor(100 + Math.random() * 900)}`;
-    const created = await recoveryPlanRepository.create({ ...data, code, isSimulated: true });
+    const created = await recoveryPlanRepository.create({ ...data, code, isSimulated: disruption.isSimulated });
     await auditService.log({
       disruptionId: created.disruptionId,
       actorType: 'SYSTEM',
